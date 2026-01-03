@@ -1,0 +1,11 @@
+{
+  "jupyter.lab.toolbars": {
+    "Notebook": [
+      {
+        "name": "submit-to-judge",
+        "command": "submit-judge:alert",
+        "rank": 50
+      }
+    ]
+  }
+}

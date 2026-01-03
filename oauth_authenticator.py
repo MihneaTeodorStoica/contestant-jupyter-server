@@ -7,7 +7,7 @@ Token expiration is decoded from the JWT.
 
 Configuration:
     Set these via environment variables:
-    - OAUTH_BASE_URL: Base URL for OAuth service
+    - JUDGE_BASE_URL: Base URL for OAuth service
     Authentication is at /auth/login
     Refresh is at /auth/refreshToken
     Profile is at /profile/:username
@@ -128,15 +128,19 @@ class OAuthLoginHandler(JupyterHandler):
             hashed_password = hash_password(password)
 
             # Authenticate with OAuth service
-            tokens = await identity_provider.authenticate_with_oauth(username, hashed_password)
+            result = await identity_provider.authenticate_with_oauth(username, hashed_password)
 
-            if tokens:
+            if isinstance(result, dict) and 'error' in result:
+                # OAuth service returned an error
+                self.set_status(401)
+                self.finish({'error': result['error']})
+            elif result:
                 # Store tokens securely in encrypted cookie
-                cookie_max_age_days = identity_provider.get_cookie_max_age_days(tokens.get('exp'))
+                cookie_max_age_days = identity_provider.get_cookie_max_age_days(result.get('exp'))
 
                 self.set_secure_cookie(
                     'oauth_tokens',
-                    json.dumps(tokens),
+                    json.dumps(result),
                     expires_days=cookie_max_age_days
                 )
 
@@ -150,7 +154,35 @@ class OAuthLoginHandler(JupyterHandler):
         except Exception as e:
             self.log.error(f"Authentication error: {e}")
             self.set_status(500)
-            self.finish({'error': 'Authentication service error'})
+            self.finish({'error': str(e)})
+
+
+class OAuthLogoutHandler(JupyterHandler):
+    """Handler for /logout that revokes tokens and clears session"""
+
+    async def get(self):
+        """Handle logout - revoke token and clear cookies"""
+        # Get tokens from cookie
+        tokens_cookie = self.get_secure_cookie('oauth_tokens')
+
+        if tokens_cookie:
+            try:
+                tokens = json.loads(tokens_cookie.decode('utf-8'))
+                refresh_token = tokens.get('refresh_token')
+
+                if refresh_token:
+                    identity_provider = self.settings.get('identity_provider')
+                    if identity_provider:
+                        # Revoke the refresh token
+                        await identity_provider.revoke_token(refresh_token)
+            except Exception as e:
+                self.log.error(f"Error during logout token revocation: {e}")
+
+        # Clear the oauth tokens cookie
+        self.clear_cookie('oauth_tokens')
+
+        # Redirect to login page
+        self.redirect('/login')
 
 
 class OAuthIdentityProvider(IdentityProvider):
@@ -260,11 +292,18 @@ class OAuthIdentityProvider(IdentityProvider):
             }
 
         except HTTPError as e:
-            self.log.error(f"OAuth authentication failed for {username}: {e}")
-            return None
+            error_msg = f"HTTP {e.code}"
+            if e.response and e.response.body:
+                try:
+                    error_body = json.loads(e.response.body.decode('utf-8'))
+                    error_msg = error_body.get('message') or error_body.get('error') or error_msg
+                except:
+                    pass
+            self.log.error(f"OAuth authentication failed for {username}: {e.code} - {error_msg}")
+            return {'error': f'Request failed: {error_msg}'}
         except Exception as e:
             self.log.error(f"Unexpected error during authentication: {e}")
-            return None
+            return {'error': f'Request failed: {str(e)}'}
 
     async def refresh_access_token(self, refresh_token, username):
         """Refresh the access token using the refresh token."""
@@ -305,6 +344,34 @@ class OAuthIdentityProvider(IdentityProvider):
         except Exception as e:
             self.log.error(f"Unexpected error during token refresh: {e}")
             return None
+
+    async def revoke_token(self, refresh_token):
+        """Revoke the refresh token with the OAuth service."""
+        revoke_url = f"{self.oauth_base_url.rstrip('/')}/auth/revokeToken"
+        body = {'refreshToken': refresh_token}
+
+        try:
+            request = HTTPRequest(
+                url=revoke_url,
+                method='POST',
+                headers={
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'User-Agent': 'JupyterServer/2.0'
+                },
+                body=urlencode(body),
+                validate_cert=False  # Set to True in production with valid certs
+            )
+
+            await self.http_client.fetch(request)
+            self.log.info("Token revoked successfully")
+            return True
+
+        except HTTPError as e:
+            self.log.error(f"Token revocation failed: {e}")
+            return False
+        except Exception as e:
+            self.log.error(f"Unexpected error during token revocation: {e}")
+            return False
 
     async def get_user(self, handler):
         """
@@ -359,9 +426,10 @@ class OAuthIdentityProvider(IdentityProvider):
             return None
 
     def get_handlers(self):
-        """Return custom handlers for login."""
+        """Return custom handlers for login and logout."""
         return [
             ('/login', OAuthLoginHandler),
+            ('/logout', OAuthLogoutHandler),
         ]
 
     @property
