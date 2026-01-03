@@ -3,7 +3,7 @@
     "Notebook": [
       {
         "name": "submit-to-judge",
-        "command": "submit-judge:alert",
+        "command": "submit-judge:submit",
         "rank": 50
       }
     ]

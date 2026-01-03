@@ -1,7 +1,7 @@
 /**
  * JupyterLab extension - Submit to Judge
  *
- * Minimal version: Just a toolbar button that shows an alert
+ * Allows users to submit code to the judging system
  */
 
 import {
@@ -11,7 +11,11 @@ import {
 
 import { INotebookTracker } from '@jupyterlab/notebook';
 import { LabIcon } from '@jupyterlab/ui-components';
-import { CommandToolbarButton } from '@jupyterlab/apputils';
+import { CommandToolbarButton, Dialog, showDialog } from '@jupyterlab/apputils';
+import { IFileBrowserFactory } from '@jupyterlab/filebrowser';
+
+import { fetchConfig, fetchTasks, createFormData, submitToJudge } from './api';
+import { SubmissionDialogWidget } from './dialog';
 
 // SVG string for the Nitro logo icon
 const submitIconSvg = `<svg viewBox="0 0 4000 4000" xmlns="http://www.w3.org/2000/svg">
@@ -43,27 +47,108 @@ const plugin: JupyterFrontEndPlugin<void> = {
   id: 'submit-judge-extension:plugin',
   description: 'A minimal JupyterLab extension with a toolbar button',
   autoStart: true,
-  requires: [INotebookTracker],
-  activate: (app: JupyterFrontEnd, notebookTracker: INotebookTracker) => {
+  requires: [INotebookTracker, IFileBrowserFactory],
+  activate: (app: JupyterFrontEnd, notebookTracker: INotebookTracker, fileBrowserFactory: IFileBrowserFactory) => {
     console.log('JupyterLab extension submit-judge-extension is activated!');
 
     // Register the command
-    app.commands.addCommand('submit-judge:alert', {
+    app.commands.addCommand('submit-judge:submit', {
       label: 'Submit to Judge',
       caption: 'Submit your code to the judging system',
       icon: submitIcon,
-      execute: () => {
-        alert('Submit to Judge clicked!');
+      execute: async () => {
+        try {
+          // Fetch configuration
+          console.log('Fetching judge configuration...');
+          const config = await fetchConfig(app);
+
+          if (!config.accessToken) {
+            await showDialog({
+              title: 'Authentication Required',
+              body: 'Please log in to submit.',
+              buttons: [Dialog.okButton()]
+            });
+            return;
+          }
+
+          // Fetch tasks
+          console.log('Fetching tasks...');
+          const tasks = await fetchTasks(
+            config.proxyUrl,
+            config.organizationSlug,
+            config.competitionSlug,
+            config.accessToken
+          );
+
+          if (tasks.length === 0) {
+            await showDialog({
+              title: 'No Tasks Available',
+              body: 'There are no tasks available for submission.',
+              buttons: [Dialog.okButton()]
+            });
+            return;
+          }
+
+          // Show dialog
+          const dialogWidget = new SubmissionDialogWidget(tasks, fileBrowserFactory);
+          const result = await showDialog({
+            title: 'Submit to Judge',
+            body: dialogWidget,
+            buttons: [
+              Dialog.cancelButton(),
+              Dialog.okButton({ label: 'Submit' })
+            ]
+          });
+
+          if (result.button.accept) {
+            const formData = dialogWidget.getValue();
+
+            // Validate
+            if (!formData.taskId || !formData.sourceCodePath || !formData.outputPath) {
+              await showDialog({
+                title: 'Validation Error',
+                body: 'Please fill in all required fields.',
+                buttons: [Dialog.okButton()]
+              });
+              return;
+            }
+
+            // Submit
+            console.log('Creating form data...');
+            const payload = await createFormData(
+              formData.sourceCodePath,
+              formData.outputPath,
+              formData.note,
+              app.serviceManager.contents
+            );
+
+            console.log('Submitting to judge...');
+            const response = await submitToJudge(config, formData.taskId, payload);
+
+            await showDialog({
+              title: 'Success',
+              body: `Submission successful! ${response.id ? 'ID: ' + response.id : ''}`,
+              buttons: [Dialog.okButton()]
+            });
+          }
+        } catch (err: any) {
+          console.error('Submission error:', err);
+          await showDialog({
+            title: 'Submission Failed',
+            body: `Error: ${err.message || err}`,
+            buttons: [Dialog.okButton()]
+          });
+        }
       }
     });
 
     console.log('Submit to Judge command registered');
 
     // Add button to notebook toolbar
-    notebookTracker.widgetAdded.connect((sender, panel) => {
+    notebookTracker.widgetAdded.connect((_sender, panel) => {
       const button = new CommandToolbarButton({
         commands: app.commands,
-        id: 'submit-judge:alert'
+        id: 'submit-judge:submit'
       });
       panel.toolbar.insertAfter('cellType', 'submit-to-judge', button);
       console.log('Submit to Judge button added to notebook toolbar');

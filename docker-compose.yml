@@ -1,0 +1,26 @@
+services:
+  jupyter-server:
+    build:
+      context: ./jupyter-server
+    ports:
+      - "8888:8888"
+    env_file: .env
+    networks:
+      - nitronet
+  submission-proxy:
+    build:
+      context: ./submission-proxy
+    ports:
+      - "9000:9000"
+    env_file: .env
+    secrets:
+      - s3_secret_key
+    networks:
+      - nitronet
+networks:
+  nitronet:
+    name: nitro_net
+    external: true
+secrets:
+  s3_secret_key:
+    file: ./secrets/s3_access_key

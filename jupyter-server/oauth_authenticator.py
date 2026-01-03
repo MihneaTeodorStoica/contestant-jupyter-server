@@ -185,6 +185,52 @@ class OAuthLogoutHandler(JupyterHandler):
         self.redirect('/login')
 
 
+class JudgeConfigHandler(JupyterHandler):
+    """Handler to provide judge configuration and access token to frontend"""
+
+    def check_xsrf_cookie(self):
+        """Disable XSRF check for config endpoint"""
+        pass
+
+    def set_default_headers(self):
+        """Set CORS headers for cross-origin requests"""
+        self.set_header('Access-Control-Allow-Origin', '*')
+        self.set_header('Access-Control-Allow-Methods', 'GET, OPTIONS')
+        self.set_header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+
+    def options(self):
+        """Handle preflight OPTIONS request"""
+        self.set_status(204)
+        self.finish()
+
+    def get(self):
+        """Return judge configuration including access token"""
+        import os
+
+        # Get tokens from cookie
+        tokens_cookie = self.get_secure_cookie('oauth_tokens')
+        access_token = ''
+
+        if tokens_cookie:
+            try:
+                tokens = json.loads(tokens_cookie.decode('utf-8'))
+                access_token = tokens.get('access_token', '')
+            except Exception as e:
+                self.log.error(f"Error reading tokens: {e}")
+
+        # Build configuration response
+        config = {
+            'judgeBaseUrl': os.environ.get('JUDGE_BASE_URL', ''),
+            'proxyUrl': os.environ.get('PROXY_URL', ''),
+            'organizationSlug': os.environ.get('ORGANIZATION_SLUG', ''),
+            'competitionSlug': os.environ.get('COMPETITION_SLUG', ''),
+            'accessToken': access_token
+        }
+
+        self.set_header('Content-Type', 'application/json')
+        self.finish(json.dumps(config))
+
+
 class OAuthIdentityProvider(IdentityProvider):
     """
     Custom identity provider that validates users against an OAuth service.
@@ -426,10 +472,11 @@ class OAuthIdentityProvider(IdentityProvider):
             return None
 
     def get_handlers(self):
-        """Return custom handlers for login and logout."""
+        """Return custom handlers for login, logout, and judge config."""
         return [
             ('/login', OAuthLoginHandler),
             ('/logout', OAuthLogoutHandler),
+            ('/judge-config', JudgeConfigHandler),
         ]
 
     @property

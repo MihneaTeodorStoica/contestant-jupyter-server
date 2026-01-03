@@ -1,0 +1,16 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Copy requirements and install dependencies
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy proxy server
+COPY proxy_server.py .
+
+# Expose proxy port
+EXPOSE 9000
+
+# Run proxy server
+CMD ["python", "proxy_server.py"]
