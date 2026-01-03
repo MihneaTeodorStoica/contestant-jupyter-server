@@ -1,14 +1,3 @@
-"""
-Jupyter Server Configuration with OAuth Authentication
-
-This configuration file sets up the custom OAuth authenticator.
-Required environment variables:
-  - JUDGE_BASE_URL: Base URL for OAuth service
-    Authentication is at /auth/login
-    Refresh is at /auth/refreshToken
-    Profile is at /profile/:username
-"""
-
 import os
 import sys
 
@@ -25,8 +14,8 @@ c.ServerApp.identity_provider_class = OAuthIdentityProvider
 c.ServerApp.token = ''
 c.ServerApp.password = ''
 
-# Configure OAuth base URL from environment variable
-c.OAuthIdentityProvider.oauth_base_url = os.environ.get('JUDGE_BASE_URL', '')
+# Configure OAuth base URL from environment variable (OAuth requests go through proxy)
+c.OAuthIdentityProvider.oauth_base_url = os.environ.get('PROXY_URL', '')
 
 # Optional: Configure token expiry buffer (default: 60 seconds)
 c.OAuthIdentityProvider.token_expiry_buffer_seconds = int(

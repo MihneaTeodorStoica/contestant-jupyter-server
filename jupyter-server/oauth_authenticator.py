@@ -204,7 +204,7 @@ class JudgeConfigHandler(JupyterHandler):
         self.finish()
 
     def get(self):
-        """Return judge configuration including access token"""
+        """Return minimal judge configuration including access token"""
         import os
 
         # Get tokens from cookie
@@ -218,12 +218,11 @@ class JudgeConfigHandler(JupyterHandler):
             except Exception as e:
                 self.log.error(f"Error reading tokens: {e}")
 
-        # Build configuration response
+        # Build minimal configuration response
+        # Use PROXY_URL_CLIENT for browser requests, fallback to PROXY_URL
+        proxy_url_client = os.environ.get('PROXY_URL_CLIENT', os.environ.get('PROXY_URL', ''))
         config = {
-            'judgeBaseUrl': os.environ.get('JUDGE_BASE_URL', ''),
-            'proxyUrl': os.environ.get('PROXY_URL', ''),
-            'organizationSlug': os.environ.get('ORGANIZATION_SLUG', ''),
-            'competitionSlug': os.environ.get('COMPETITION_SLUG', ''),
+            'proxyUrl': proxy_url_client,
             'accessToken': access_token
         }
 

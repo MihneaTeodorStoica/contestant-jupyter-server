@@ -9,10 +9,7 @@ import { Contents } from '@jupyterlab/services';
  * Judge configuration from server
  */
 export interface IJudgeConfig {
-  judgeBaseUrl: string;
   proxyUrl: string;
-  organizationSlug: string;
-  competitionSlug: string;
   accessToken: string;
 }
 
@@ -46,11 +43,9 @@ export async function fetchConfig(app: JupyterFrontEnd): Promise<IJudgeConfig> {
  */
 export async function fetchTasks(
   proxyUrl: string,
-  orgSlug: string,
-  compSlug: string,
   token: string
 ): Promise<ITask[]> {
-  const url = `${proxyUrl}/tasks?org=${orgSlug}&comp=${compSlug}`;
+  const url = `${proxyUrl}/tasks`;
 
   const response = await fetch(url, {
     method: 'GET',
@@ -133,19 +128,20 @@ export async function createFormData(
 }
 
 /**
- * Submit to proxy server (which executes S3 script and forwards to judge API)
+ * Submit to proxy server (which forwards to judge API)
  */
 export async function submitToJudge(
-  config: IJudgeConfig,
+  proxyUrl: string,
+  accessToken: string,
   taskId: string,
   formData: FormData
 ): Promise<any> {
-  const url = `${config.proxyUrl}/submit?org=${config.organizationSlug}&comp=${config.competitionSlug}&task=${taskId}`;
+  const url = `${proxyUrl}/task/${taskId}/submit`;
 
   const response = await fetch(url, {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${config.accessToken}`
+      'Authorization': `Bearer ${accessToken}`
       // Don't set Content-Type - browser will set it with boundary for multipart
     },
     body: formData

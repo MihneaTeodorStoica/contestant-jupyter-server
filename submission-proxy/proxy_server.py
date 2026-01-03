@@ -1,77 +1,83 @@
 """
 Judge Submission Proxy Server
 
-This proxy server:
-1. Proxies requests to the backend judge API
-2. Handles CORS to allow frontend requests
+This proxy server forwards all requests to the backend judge API.
+Specific paths (/tasks, /submit) are transformed to inject organization
+and competition slugs. All other paths are forwarded as-is.
 
 Environment variables:
 - JUDGE_BASE_URL: Backend judge API base URL
+- ORGANIZATION_SLUG: Organization identifier
+- COMPETITION_SLUG: Competition identifier
 - PROXY_PORT: Port to run proxy server on (default: 9000)
-
-S3 configuration (for future use):
-- S3_URL: S3 endpoint URL
-- S3_BUCKET: S3 bucket name
-- S3_ACCESS_KEY_ID: S3 access key ID
-- S3_ACCESS_KEY_FILE: Path to file containing S3 access key (loaded via Docker secrets in prod)
-- S3_SCRIPT_KEY: S3 object key for script
 """
 
 import os
-import json
 from tornado import web, ioloop, httpclient
 
 
-def load_s3_config():
-    """Load S3 configuration from environment for future use"""
-    config = {
-        's3_url': os.environ.get('S3_URL', ''),
-        's3_bucket': os.environ.get('S3_BUCKET', ''),
-        's3_access_key_id': os.environ.get('S3_ACCESS_KEY_ID', ''),
-        's3_script_key': os.environ.get('S3_SCRIPT_KEY', 'presubmit.py')
-    }
-
-    # Load access key from file if available
-    key_file = os.environ.get('S3_ACCESS_KEY_FILE')
-    if key_file and os.path.exists(key_file):
-        with open(key_file, 'r') as f:
-            config['s3_access_key'] = f.read().strip()
-    else:
-        config['s3_access_key'] = os.environ.get('S3_ACCESS_KEY', '')
-
-    return config
-
-
 class ProxyHandler(web.RequestHandler):
-    """Base handler with CORS support"""
+    """Base handler with fully permissive CORS support"""
 
     def set_default_headers(self):
-        """Set CORS headers"""
+        """Set fully permissive CORS headers"""
         self.set_header('Access-Control-Allow-Origin', '*')
-        self.set_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        self.set_header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+        self.set_header('Access-Control-Allow-Methods', '*')
+        self.set_header('Access-Control-Allow-Headers', '*')
+        self.set_header('Access-Control-Expose-Headers', '*')
+        self.set_header('Access-Control-Allow-Credentials', 'true')
+        self.set_header('Access-Control-Max-Age', '86400')
 
-    def options(self, *args):
+    async def options(self, path=''):
         """Handle preflight OPTIONS request"""
         self.set_status(204)
         self.finish()
 
 
-class TasksProxyHandler(ProxyHandler):
-    """Proxy handler for GET /tasks endpoint"""
+class GenericProxyHandler(ProxyHandler):
+    """Generic proxy handler that forwards all requests with optional path transformation"""
 
-    async def get(self):
-        """Forward GET request to judge API"""
-        # Get authorization header
-        auth_header = self.request.headers.get('Authorization', '')
+    PATH_TRANSFORMS = {
+        '/tasks': '/organization/{org}/competition/{comp}/tasks'
+    }
 
-        # Get query parameters
-        org_slug = self.get_argument('org')
-        comp_slug = self.get_argument('comp')
+    async def _forward_request(self, path=''):
+        """Forward request to judge API, applying path transformation if needed"""
+        # Get environment configuration
+        org_slug = os.environ.get('ORGANIZATION_SLUG', '')
+        comp_slug = os.environ.get('COMPETITION_SLUG', '')
+        base_url = os.environ.get('JUDGE_BASE_URL', '').rstrip('/')
+
+        # Normalize path
+        if not path.startswith('/'):
+            path = '/' + path
+
+        # Transform path if needed
+        if path in self.PATH_TRANSFORMS:
+            # Direct match
+            transformed_path = self.PATH_TRANSFORMS[path].format(
+                org=org_slug,
+                comp=comp_slug
+            )
+        elif path.startswith('/task/') and '/submit' in path:
+            # Handle /task/{taskId}/submit pattern
+            # Transform to /organization/{org}/competition/{comp}/task/{taskId}/submit
+            transformed_path = f'/organization/{org_slug}/competition/{comp_slug}{path}'
+        else:
+            transformed_path = path
 
         # Build target URL
-        base_url = os.environ.get('JUDGE_BASE_URL', '')
-        url = f"{base_url}/organization/{org_slug}/competition/{comp_slug}/tasks"
+        url = f"{base_url}{transformed_path}"
+
+        # Preserve query string
+        if self.request.query:
+            url = f"{url}?{self.request.query}"
+
+        # Copy all headers except Host and Content-Length
+        headers = {}
+        for name, value in self.request.headers.get_all():
+            if name.lower() not in ('host', 'content-length'):
+                headers[name] = value
 
         # Forward request
         http_client = httpclient.AsyncHTTPClient()
@@ -79,144 +85,83 @@ class TasksProxyHandler(ProxyHandler):
         try:
             request = httpclient.HTTPRequest(
                 url=url,
-                method='GET',
-                headers={
-                    'Authorization': auth_header,
-                    'Content-Type': 'application/json'
-                },
-                validate_cert=False
+                method=self.request.method,
+                headers=headers,
+                body=self.request.body if self.request.body else None,
+                validate_cert=False,
+                allow_nonstandard_methods=True
             )
 
             response = await http_client.fetch(request)
 
+            # Forward response headers
+            for name, value in response.headers.get_all():
+                if name.lower() not in ('transfer-encoding', 'content-encoding'):
+                    self.set_header(name, value)
+
             # Forward response
-            self.set_header('Content-Type', 'application/json')
+            self.set_status(response.code)
             self.write(response.body)
 
         except httpclient.HTTPError as e:
-            self.set_status(e.code)
-            if e.response and e.response.body:
-                self.write(e.response.body)
-            else:
-                self.write(json.dumps({'error': str(e)}))
+            # Forward error response
+            self.set_status(e.code if e.code else 500)
+            if e.response:
+                for name, value in e.response.headers.get_all():
+                    if name.lower() not in ('transfer-encoding', 'content-encoding'):
+                        self.set_header(name, value)
+                if e.response.body:
+                    self.write(e.response.body)
         except Exception as e:
+            # Handle unexpected errors
             self.set_status(500)
-            self.write(json.dumps({'error': str(e)}))
-
-
-class SubmitProxyHandler(ProxyHandler):
-    """Proxy handler for POST /submit endpoint"""
-
-    async def post(self):
-        """Forward POST request to judge API"""
-        # Get parameters
-        auth_header = self.request.headers.get('Authorization', '')
-        org_slug = self.get_argument('org')
-        comp_slug = self.get_argument('comp')
-        task_id = self.get_argument('task')
-
-        # Get multipart form data
-        source_code_file = self.request.files.get('sourceCode', [None])[0]
-        output_file = self.request.files.get('output', [None])[0]
-        note = self.get_argument('note', '')
-
-        if not source_code_file or not output_file:
-            self.set_status(400)
-            self.write(json.dumps({'error': 'Missing required files'}))
-            return
-
-        # Build target URL
-        base_url = os.environ.get('JUDGE_BASE_URL', '')
-        url = f"{base_url}/organization/{org_slug}/competition/{comp_slug}/task/{task_id}/submit"
-
-        # Prepare multipart form data for forwarding
-        boundary = '----ProxyBoundary'
-        body_parts = []
-
-        # Add sourceCode file
-        body_parts.append(f'--{boundary}\r\n'.encode())
-        body_parts.append(f'Content-Disposition: form-data; name="sourceCode"; filename="{source_code_file["filename"]}"\r\n'.encode())
-        body_parts.append(b'Content-Type: application/octet-stream\r\n\r\n')
-        body_parts.append(source_code_file['body'])
-        body_parts.append(b'\r\n')
-
-        # Add output file
-        body_parts.append(f'--{boundary}\r\n'.encode())
-        body_parts.append(f'Content-Disposition: form-data; name="output"; filename="{output_file["filename"]}"\r\n'.encode())
-        body_parts.append(b'Content-Type: application/octet-stream\r\n\r\n')
-        body_parts.append(output_file['body'])
-        body_parts.append(b'\r\n')
-
-        # Add note
-        body_parts.append(f'--{boundary}\r\n'.encode())
-        body_parts.append(b'Content-Disposition: form-data; name="note"\r\n\r\n')
-        body_parts.append(note.encode())
-        body_parts.append(b'\r\n')
-
-        # End boundary
-        body_parts.append(f'--{boundary}--\r\n'.encode())
-
-        body = b''.join(body_parts)
-
-        # Forward request
-        http_client = httpclient.AsyncHTTPClient()
-
-        try:
-            request = httpclient.HTTPRequest(
-                url=url,
-                method='POST',
-                headers={
-                    'Authorization': auth_header,
-                    'Content-Type': f'multipart/form-data; boundary={boundary}'
-                },
-                body=body,
-                validate_cert=False
-            )
-
-            response = await http_client.fetch(request)
-
-            # Forward response
             self.set_header('Content-Type', 'application/json')
-            self.write(response.body)
+            self.write(f'{{"error": "{str(e)}"}}')
 
-        except httpclient.HTTPError as e:
-            self.set_status(e.code)
-            if e.response and e.response.body:
-                self.write(e.response.body)
-            else:
-                self.write(json.dumps({'error': str(e)}))
-        except Exception as e:
-            self.set_status(500)
-            self.write(json.dumps({'error': str(e)}))
+    async def get(self, path=''):
+        await self._forward_request(path)
+
+    async def post(self, path=''):
+        await self._forward_request(path)
+
+    async def put(self, path=''):
+        await self._forward_request(path)
+
+    async def delete(self, path=''):
+        await self._forward_request(path)
+
+    async def patch(self, path=''):
+        await self._forward_request(path)
 
 
-class HealthHandler(web.RequestHandler):
-    """Health check endpoint"""
+class HealthHandler(ProxyHandler):
+    """Health check endpoint with CORS support"""
 
     def get(self):
-        self.write({'status': 'healthy'})
+        self.set_header('Content-Type', 'application/json')
+        self.write('{"status": "healthy"}')
 
 
 def make_app():
     """Create Tornado application"""
     return web.Application([
         (r"/health", HealthHandler),
-        (r"/tasks", TasksProxyHandler),
-        (r"/submit", SubmitProxyHandler),
+        (r"/(.*)", GenericProxyHandler),
     ])
 
 
 if __name__ == "__main__":
-    # Load S3 config (for future use)
-    s3_config = load_s3_config()
-
     port = int(os.environ.get('PROXY_PORT', 9000))
+    judge_url = os.environ.get('JUDGE_BASE_URL', 'not set')
+    org_slug = os.environ.get('ORGANIZATION_SLUG', 'not set')
+    comp_slug = os.environ.get('COMPETITION_SLUG', 'not set')
+
     app = make_app()
     app.listen(port)
+
     print(f"Submission Proxy Server listening on port {port}")
-    print(f"JUDGE_BASE_URL: {os.environ.get('JUDGE_BASE_URL', 'not set')}")
-    print(f"S3 Config loaded (not currently used):")
-    print(f"  S3_URL: {s3_config['s3_url'] or 'not set'}")
-    print(f"  S3_BUCKET: {s3_config['s3_bucket'] or 'not set'}")
-    print(f"  S3_SCRIPT_KEY: {s3_config['s3_script_key']}")
+    print(f"Forwarding to: {judge_url}")
+    print(f"Organization: {org_slug}")
+    print(f"Competition: {comp_slug}")
+
     ioloop.IOLoop.current().start()

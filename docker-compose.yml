@@ -4,7 +4,7 @@ services:
       context: ./jupyter-server
     ports:
       - "8888:8888"
-    env_file: .env
+    env_file: ./jupyter-server/.env
     networks:
       - nitronet
   submission-proxy:
@@ -12,7 +12,7 @@ services:
       context: ./submission-proxy
     ports:
       - "9000:9000"
-    env_file: .env
+    env_file: ./submission-proxy/.env
     secrets:
       - s3_secret_key
     networks:

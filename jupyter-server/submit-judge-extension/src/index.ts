@@ -75,8 +75,6 @@ const plugin: JupyterFrontEndPlugin<void> = {
           console.log('Fetching tasks...');
           const tasks = await fetchTasks(
             config.proxyUrl,
-            config.organizationSlug,
-            config.competitionSlug,
             config.accessToken
           );
 
@@ -123,7 +121,12 @@ const plugin: JupyterFrontEndPlugin<void> = {
             );
 
             console.log('Submitting to judge...');
-            const response = await submitToJudge(config, formData.taskId, payload);
+            const response = await submitToJudge(
+              config.proxyUrl,
+              config.accessToken,
+              formData.taskId,
+              payload
+            );
 
             await showDialog({
               title: 'Success',
