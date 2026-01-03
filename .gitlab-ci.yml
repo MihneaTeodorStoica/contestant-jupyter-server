@@ -11,6 +11,7 @@ publish-notebook:
     - docker push $TAG_COMMIT
     - docker push $TAG_LATEST
     - docker logout $CI_REGISTRY
+  when: manual
     
 
 publish-judge-proxy:
