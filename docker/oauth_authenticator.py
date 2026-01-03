@@ -16,6 +16,7 @@ Configuration:
 import json
 import time
 import base64
+import hashlib
 from urllib.parse import urlencode
 
 from tornado import web
@@ -23,6 +24,13 @@ from tornado.httpclient import AsyncHTTPClient, HTTPRequest, HTTPError
 from jupyter_server.auth.identity import IdentityProvider, User
 from jupyter_server.base.handlers import JupyterHandler
 from traitlets import Unicode, Integer
+
+
+def hash_password(password):
+    """Hash password with SHA-256 and encode as base64 (matching frontend behavior)"""
+    password_bytes = password.encode('utf-8')
+    password_hash = hashlib.sha256(password_bytes).digest()
+    return base64.b64encode(password_hash).decode('utf-8')
 
 
 class OAuthLoginHandler(JupyterHandler):
@@ -116,8 +124,11 @@ class OAuthLoginHandler(JupyterHandler):
             return
 
         try:
+            # Hash password with SHA-256 and base64 encode (matching frontend behavior)
+            hashed_password = hash_password(password)
+
             # Authenticate with OAuth service
-            tokens = await identity_provider.authenticate_with_oauth(username, password)
+            tokens = await identity_provider.authenticate_with_oauth(username, hashed_password)
 
             if tokens:
                 # Store tokens securely in encrypted cookie
