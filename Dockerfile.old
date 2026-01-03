@@ -10,14 +10,7 @@ RUN apt-get -y update && apt-get -y upgrade && apt-get -y install \
   libffi-dev libssl-dev \
   libsqlite3-dev libbz2-dev liblzma-dev \
   graphviz \
-  libnccl2 libnccl-dev \
-  curl &&\
-  apt-get clean && rm -rf /var/lib/apt/lists/*
-
-# Install Node.js 20.x LTS
-RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - && \
-  apt-get install -y nodejs && \
-  npm install -g jlpm && \
+  libnccl2 libnccl-dev &&\
   apt-get clean && rm -rf /var/lib/apt/lists/*
 
 
@@ -33,28 +26,6 @@ RUN rm requirements.txt
 COPY prerun/ prerun/
 
 RUN for i in prerun/*.py; do python "$i"; done && rm -rf prerun
-
-# Copy OAuth authenticator and configuration
-COPY oauth_authenticator.py /etc/jupyter/
-COPY jupyter_server_config.py /etc/jupyter/
-COPY templates/ /opt/conda/share/jupyter/server/templates/
-
-# Fix permissions so non-root user can read config files
-RUN chmod 644 /etc/jupyter/jupyter_server_config.py /etc/jupyter/oauth_authenticator.py && \
-  chmod -R 644 /opt/conda/share/jupyter/server/templates/
-
-# Copy and build TypeScript extension
-COPY submit-judge-extension/ /tmp/submit-judge-extension/
-WORKDIR /tmp/submit-judge-extension
-RUN jlpm install && \
-  jlpm run build && \
-  pip install -e . && \
-  jupyter labextension develop . --overwrite && \
-  jupyter labextension list
-
-# Clean up build artifacts and return to user directory
-RUN rm -rf /tmp/submit-judge-extension
-WORKDIR /home/${NB_USER}
 
 USER ${NB_UID}
 
