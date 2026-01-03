@@ -1,93 +1,170 @@
 # Contestant Jupyter Server
 
+A Docker-based Jupyter Server environment with OAuth authentication and pre-installed data science libraries.
 
+## Features
 
-## Getting started
+- **OAuth Authentication**: Secure login using your OAuth service (username/password flow)
+- **Automatic Token Refresh**: Seamless token renewal based on expiration timestamps
+- **Data Science Stack**: Pre-installed ML/AI libraries including PyTorch, TensorFlow, scikit-learn, and more
+- **Docker-based**: Easy deployment and consistent environment
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## OAuth Authentication
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+This Jupyter Server uses a custom authenticator that integrates with your OAuth service. Users log in with their username and password, and the server handles token management automatically.
 
-## Add your files
+### Required Environment Variables
 
-* [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+Set these environment variables when running the container:
 
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `OAUTH_BASE_URL` | **Required** - Base URL for OAuth service | `https://your-service.com` |
+| `OAUTH_TOKEN_EXPIRY_BUFFER` | Optional - Seconds before expiry to trigger refresh (default: 60) | `60` |
+
+### OAuth Service Requirements
+
+Your OAuth service should provide the following endpoints:
+
+1. **Login Endpoint** (`/auth/login`):
+   - Accepts: `username`, `password` (via POST form data)
+   - Returns: JSON with `accessToken`, `refreshToken` (JWT tokens)
+   - Headers: Must include `x-set-username` header with the username
+
+2. **Refresh Endpoint** (`/auth/refreshToken`):
+   - Accepts: `refreshToken` (via POST form data)
+   - Returns: JSON with `accessToken` (and optionally new `refreshToken`)
+
+3. **Profile Endpoint** (`/profile/:username`):
+   - Accepts: `Authorization: Bearer <access_token>` header
+   - Returns: User profile data (used for token validation)
+
+### Example OAuth Response Format
+
+Login response (`/auth/login`):
+
+```json
+{
+  "accessToken": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "refreshToken": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9..."
+}
 ```
-cd existing_repo
-git remote add origin https://gitlab.com/nitronlp/contestant-jupyter-server.git
-git branch -M main
-git push -uf origin main
+
+Response headers:
+```
+x-set-username: john_doe
 ```
 
-## Integrate with your tools
+The JWT `accessToken` should contain an `exp` claim (Unix timestamp) which will be decoded automatically.
 
-* [Set up project integrations](https://gitlab.com/nitronlp/contestant-jupyter-server/-/settings/integrations)
+## Running the Container
 
-## Collaborate with your team
+### Basic Usage
 
-* [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+```bash
+docker run -p 8888:8888 \
+  -e OAUTH_BASE_URL=https://your-service.com \
+  registry.gitlab.com/nitronlp/contestant-jupyter-server:latest
+```
 
-## Test and Deploy
+### With Optional Configuration
 
-Use the built-in continuous integration in GitLab.
+```bash
+docker run -p 8888:8888 \
+  -e OAUTH_BASE_URL=https://your-service.com \
+  -e OAUTH_TOKEN_EXPIRY_BUFFER=120 \
+  -v /path/to/notebooks:/home/jovyan/work \
+  registry.gitlab.com/nitronlp/contestant-jupyter-server:latest
+```
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+### Docker Compose Example
 
-***
+```yaml
+version: '3.8'
+services:
+  jupyter:
+    image: registry.gitlab.com/nitronlp/contestant-jupyter-server:latest
+    ports:
+      - "8888:8888"
+    environment:
+      - OAUTH_BASE_URL=https://your-service.com
+    volumes:
+      - ./notebooks:/home/jovyan/work
+```
 
-# Editing this README
+## How It Works
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+1. User navigates to `http://localhost:8888`
+2. If not authenticated, redirected to `/login` page
+3. User enters username and password
+4. Jupyter Server calls `OAUTH_BASE_URL/auth/login` with credentials
+5. OAuth service returns `accessToken` and `refreshToken` (JWTs) with `x-set-username` header
+6. Jupyter decodes the `exp` claim from the JWT access token
+7. Tokens are stored in encrypted cookies
+8. User is redirected to Jupyter interface
+9. On every request, Jupyter checks token expiration (from decoded JWT)
+10. If token expires soon, it's automatically refreshed via `/auth/refreshToken`
+11. User stays logged in seamlessly
 
-## Suggestions for a good README
+## Is This Approach Secure?
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+**Yes**, this approach is secure and does NOT require a full OIDC provider:
 
-## Name
-Choose a self-explaining name for your project.
+✅ **Secure token storage**: Tokens stored in encrypted cookies
+✅ **Automatic refresh**: Tokens refreshed before expiration
+✅ **HTTPS ready**: Works with TLS/SSL in production
+✅ **Standard OAuth2**: Uses OAuth2 password grant flow
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+**When to use full OIDC:**
+- You have multiple services needing single sign-on (SSO)
+- You need standardized discovery endpoints
+- You want third-party integrations
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+**This custom authenticator is perfect when:**
+- You have an existing OAuth service with username/password auth
+- You want simple integration without full OIDC complexity
+- This is the only service needing authentication (or you'll add SSO later)
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+## Installed Libraries
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+The container includes extensive data science libraries:
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+- **ML Frameworks**: PyTorch (CPU), TensorFlow, Keras
+- **ML Tools**: scikit-learn, XGBoost, LightGBM, CatBoost
+- **NLP**: spaCy, NLTK, transformers, Gensim
+- **Data**: pandas, NumPy, SciPy
+- **Visualization**: matplotlib, seaborn, Plotly
+- **And many more** - see [requirements.txt](docker/requirements.txt)
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+## Building the Image
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+```bash
+cd docker
+docker build -t contestant-jupyter-server docker
+```
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+## GitLab CI/CD
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+The project includes a GitLab CI pipeline that automatically:
+1. Builds the Docker image on pushes to `main`
+2. Tags with commit SHA and `latest`
+3. Pushes to GitLab Container Registry
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+## Troubleshooting
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+### Users redirected to login repeatedly
+- Check that `OAUTH_BASE_URL` is correct and accessible
+- Verify your OAuth service is returning JWT tokens with `exp` claim
+- Check Jupyter logs for authentication errors
+- Ensure `/auth/login` endpoint returns `x-set-username` header
 
-## License
-For open source projects, say how it is licensed.
+### "Authentication service error"
+- Verify `OAUTH_BASE_URL` is accessible from the container
+- Check that endpoints exist: `/auth/login`, `/auth/refreshToken`, `/profile/:username`
+- Check network connectivity and firewall rules
+- Ensure OAuth endpoints are returning proper JSON responses
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+### Token refresh failing
+- Verify `/auth/refreshToken` endpoint accepts `refreshToken` parameter
+- Check that refresh tokens are valid JWTs
+- Ensure the endpoint returns a new `accessToken`

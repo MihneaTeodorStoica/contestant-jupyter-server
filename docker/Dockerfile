@@ -27,5 +27,14 @@ COPY prerun/ prerun/
 
 RUN for i in prerun/*.py; do python "$i"; done && rm -rf prerun
 
+# Copy OAuth authenticator and configuration
+COPY oauth_authenticator.py /etc/jupyter/
+COPY templates/ /opt/conda/share/jupyter/server/templates/
+COPY jupyter_server_config.py /etc/jupyter/
+
+# Fix permissions so non-root user can read config files
+RUN chmod 644 /etc/jupyter/jupyter_server_config.py /etc/jupyter/oauth_authenticator.py && \
+    chmod -R 644 /opt/conda/share/jupyter/server/templates/
+
 USER ${NB_UID}
 
