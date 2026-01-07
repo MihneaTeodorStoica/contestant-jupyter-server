@@ -122,7 +122,11 @@ export async function createFormData(
   const formData = new FormData();
   formData.append('sourceCode', sourceBlob, sourceFilename);
   formData.append('output', outputBlob, outputFilename);
-  formData.append('note', note);
+
+  // Only append note if it's not empty
+  if (note) {
+    formData.append('note', note);
+  }
 
   return formData;
 }

@@ -14,7 +14,7 @@ services:
       - "9000:9000"
     env_file: ./submission-proxy/.env
     secrets:
-      - s3_secret_key
+      - s3_access_key
     networks:
       - nitronet
 networks:
@@ -22,5 +22,5 @@ networks:
     name: nitro_net
     external: true
 secrets:
-  s3_secret_key:
+  s3_access_key:
     file: ./secrets/s3_access_key

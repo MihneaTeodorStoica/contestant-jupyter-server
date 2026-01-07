@@ -101,7 +101,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
           if (result.button.accept) {
             const formData = dialogWidget.getValue();
 
-            // Validate
+            // Validate required fields
             if (!formData.taskId || !formData.sourceCodePath || !formData.outputPath) {
               await showDialog({
                 title: 'Validation Error',
@@ -111,28 +111,106 @@ const plugin: JupyterFrontEndPlugin<void> = {
               return;
             }
 
-            // Submit
-            console.log('Creating form data...');
-            const payload = await createFormData(
-              formData.sourceCodePath,
-              formData.outputPath,
-              formData.note,
-              app.serviceManager.contents
-            );
+            // Validate source code file extension
+            if (!formData.sourceCodePath.toLowerCase().endsWith('.py')) {
+              await showDialog({
+                title: 'Validation Error',
+                body: 'Source code file must be a Python file (.py)',
+                buttons: [Dialog.okButton()]
+              });
+              return;
+            }
 
-            console.log('Submitting to judge...');
-            const response = await submitToJudge(
-              config.proxyUrl,
-              config.accessToken,
-              formData.taskId,
-              payload
-            );
+            // Validate source code file size (max 35 KB)
+            try {
+              const sourceFileModel = await app.serviceManager.contents.get(formData.sourceCodePath, {
+                type: 'file',
+                content: false
+              });
 
-            await showDialog({
-              title: 'Success',
-              body: `Submission successful! ${response.id ? 'ID: ' + response.id : ''}`,
-              buttons: [Dialog.okButton()]
+              const fileSizeKB = (sourceFileModel.size || 0) / 1e3;
+              if (fileSizeKB > 35) {
+                await showDialog({
+                  title: 'Validation Error',
+                  body: `Source code file is too large (${fileSizeKB.toFixed(1)} KB). Maximum allowed size is 35 KB.`,
+                  buttons: [Dialog.okButton()]
+                });
+                return;
+              }
+            } catch (err: any) {
+              await showDialog({
+                title: 'Validation Error',
+                body: `Could not access source code file: ${err.message || err}`,
+                buttons: [Dialog.okButton()]
+              });
+              return;
+            }
+
+            // Validate output file size (max 1 GB)
+            try {
+              const outputFileModel = await app.serviceManager.contents.get(formData.outputPath, {
+                type: 'file',
+                content: false
+              });
+
+              const fileSizeBytes = outputFileModel.size || 0;
+              if (fileSizeBytes > 1e9) {
+                const fileSizeMB = fileSizeBytes / 1e6;
+                await showDialog({
+                  title: 'Validation Error',
+                  body: `Output file is too large (${fileSizeMB.toFixed(1)} MB). Maximum allowed size is 1 GB.`,
+                  buttons: [Dialog.okButton()]
+                });
+                return;
+              }
+            } catch (err: any) {
+              await showDialog({
+                title: 'Validation Error',
+                body: `Could not access output file: ${err.message || err}`,
+                buttons: [Dialog.okButton()]
+              });
+              return;
+            }
+
+            // Show loading dialog
+            const loadingDialog = new Dialog({
+              title: 'Submitting...',
+              body: 'Please wait while your submission is being processed.',
+              buttons: []
             });
+            loadingDialog.launch();
+
+            try {
+              // Submit
+              console.log('Creating form data...');
+              const payload = await createFormData(
+                formData.sourceCodePath,
+                formData.outputPath,
+                formData.note,
+                app.serviceManager.contents
+              );
+
+              console.log('Submitting to judge...');
+              const response = await submitToJudge(
+                config.proxyUrl,
+                config.accessToken,
+                formData.taskId,
+                payload
+              );
+
+              // Close loading dialog
+              loadingDialog.dispose();
+
+              await showDialog({
+                title: 'Success',
+                body: `Submission successful! ${response.id ? 'ID: ' + response.id : ''}`,
+                buttons: [Dialog.okButton()]
+              });
+            } catch (submitErr: any) {
+              // Close loading dialog
+              loadingDialog.dispose();
+              throw submitErr;
+            }
           }
         } catch (err: any) {
           console.error('Submission error:', err);

@@ -65,7 +65,7 @@ export class SubmissionDialogWidget extends Widget {
     this.sourceCodeButton.onclick = async (event: Event) => {
       event.preventDefault();
       event.stopPropagation();
-      await this.browseFile(this.sourceCodeInput);
+      await this.browseFile(this.sourceCodeInput, ['.py']);
     };
     sourceSection.appendChild(sourceContainer.container);
     form.appendChild(sourceSection);
@@ -200,7 +200,7 @@ export class SubmissionDialogWidget extends Widget {
   /**
    * Open file browser to select a file
    */
-  private async browseFile(targetInput: HTMLInputElement): Promise<void> {
+  private async browseFile(targetInput: HTMLInputElement, allowedExtensions?: string[]): Promise<void> {
     try {
       console.log('Opening file browser...');
 
@@ -233,7 +233,11 @@ export class SubmissionDialogWidget extends Widget {
       pickerDiv.style.boxShadow = '0 4px 6px rgba(0, 0, 0, 0.3)';
 
       const title = document.createElement('h3');
-      title.textContent = 'Select a file';
+      if (allowedExtensions && allowedExtensions.length > 0) {
+        title.textContent = `Select a file (${allowedExtensions.join(', ')})`;
+      } else {
+        title.textContent = 'Select a file';
+      }
       title.style.marginTop = '0';
       title.style.color = 'var(--jp-ui-font-color1)';
       pickerDiv.appendChild(title);
@@ -273,6 +277,16 @@ export class SubmissionDialogWidget extends Widget {
 
           if (contents.content) {
             for (const item of contents.content) {
+              // Filter files by allowed extensions if specified
+              if (item.type === 'file' && allowedExtensions && allowedExtensions.length > 0) {
+                const hasAllowedExtension = allowedExtensions.some(ext =>
+                  item.name.toLowerCase().endsWith(ext.toLowerCase())
+                );
+                if (!hasAllowedExtension) {
+                  continue; // Skip files that don't match the allowed extensions
+                }
+              }
+
               const itemDiv = document.createElement('div');
               itemDiv.style.padding = '8px';
               itemDiv.style.cursor = 'pointer';
@@ -334,6 +348,16 @@ export class SubmissionDialogWidget extends Widget {
       selectBtn.style.cursor = 'pointer';
       selectBtn.onclick = () => {
         if (selectedFile) {
+          // Validate file extension if filter is active
+          if (allowedExtensions && allowedExtensions.length > 0) {
+            const hasAllowedExtension = allowedExtensions.some(ext =>
+              selectedFile.toLowerCase().endsWith(ext.toLowerCase())
+            );
+            if (!hasAllowedExtension) {
+              alert(`Please select a file with one of these extensions: ${allowedExtensions.join(', ')}`);
+              return;
+            }
+          }
           targetInput.value = selectedFile;
           console.log('Selected file:', selectedFile);
         }
