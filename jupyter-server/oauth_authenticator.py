@@ -141,7 +141,10 @@ class OAuthLoginHandler(JupyterHandler):
                 self.set_secure_cookie(
                     'oauth_tokens',
                     json.dumps(result),
-                    expires_days=cookie_max_age_days
+                    expires_days=cookie_max_age_days,
+                    httponly=True,
+                    secure=False,
+                    samesite='Lax'
                 )
 
                 # Redirect to the next page or home
@@ -452,7 +455,10 @@ class OAuthIdentityProvider(IdentityProvider):
                         handler.set_secure_cookie(
                             'oauth_tokens',
                             json.dumps(new_tokens),
-                            expires_days=cookie_max_age_days
+                            expires_days=cookie_max_age_days,
+                            httponly=True,
+                            secure=False,
+                            samesite='Lax'
                         )
                         self.log.info(f"Token refreshed successfully for user {username}")
                         return User(username=username)
