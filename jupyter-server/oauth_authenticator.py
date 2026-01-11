@@ -42,70 +42,34 @@ class OAuthLoginHandler(JupyterHandler):
 
     def get(self):
         """Display the login page"""
-        # Simple login form - you can customize this
-        self.write('''
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Jupyter Server Login</title>
-    <style>
-        body { font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
-        .container { background: white; padding: 40px; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,0.3); width: 100%; max-width: 400px; }
-        h1 { text-align: center; color: #333; margin-bottom: 30px; }
-        .form-group { margin-bottom: 20px; }
-        label { display: block; color: #333; font-size: 14px; margin-bottom: 8px; }
-        input { width: 100%; padding: 12px; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 15px; box-sizing: border-box; }
-        input:focus { outline: none; border-color: #667eea; }
-        button { width: 100%; padding: 14px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; border: none; border-radius: 8px; font-size: 16px; cursor: pointer; }
-        button:hover { opacity: 0.9; }
-        .error { background: #fee; color: #c33; padding: 12px; border-radius: 8px; margin-bottom: 20px; display: none; }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <h1>Jupyter Server</h1>
-        <div class="error" id="error"></div>
-        <form method="post" id="login-form">
-            <div class="form-group">
-                <label>Username</label>
-                <input type="text" name="username" required autofocus>
-            </div>
-            <div class="form-group">
-                <label>Password</label>
-                <input type="password" name="password" required>
-            </div>
-            <button type="submit">Sign In</button>
-        </form>
-    </div>
-    <script>
-        document.getElementById('login-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const form = e.target;
-            const error = document.getElementById('error');
-            error.style.display = 'none';
-            try {
-                const resp = await fetch('/login', {
-                    method: 'POST',
-                    body: new URLSearchParams(new FormData(form))
-                });
-                if (resp.redirected) {
-                    window.location.href = resp.url;
-                } else if (!resp.ok) {
-                    const data = await resp.json();
-                    error.textContent = data.error || 'Login failed';
-                    error.style.display = 'block';
-                } else {
-                    window.location.href = '/';
-                }
-            } catch (err) {
-                error.textContent = 'Network error';
-                error.style.display = 'block';
-            }
-        });
-    </script>
-</body>
-</html>
-        ''')
+        import os
+
+        # Try multiple possible paths for the template
+        # When running in Docker, templates are at /opt/conda/share/jupyter/server/templates/
+        # When running locally, they're relative to this file
+        possible_paths = [
+            '/opt/conda/share/jupyter/server/templates/login.html',  # Docker path
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates', 'login.html'),  # Local path
+        ]
+
+        login_html = None
+        for template_path in possible_paths:
+            if os.path.exists(template_path):
+                try:
+                    with open(template_path, 'r', encoding='utf-8') as f:
+                        login_html = f.read()
+                    self.log.info(f"Login template loaded from {template_path}")
+                    break
+                except Exception as e:
+                    self.log.error(f"Error reading template from {template_path}: {e}")
+                    continue
+
+        if login_html:
+            self.write(login_html)
+        else:
+            self.log.error(f"Login template not found. Tried: {', '.join(possible_paths)}")
+            self.set_status(500)
+            self.finish("Login page not available")
 
     async def post(self):
         """Process login credentials and authenticate with OAuth service"""

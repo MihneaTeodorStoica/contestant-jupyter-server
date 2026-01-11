@@ -74,9 +74,10 @@ COPY oauth_authenticator.py /etc/jupyter/
 COPY jupyter_server_config.py /etc/jupyter/
 COPY templates/ /opt/conda/share/jupyter/server/templates/
 
-# Fix permissions so non-root user can read config files
+# Fix permissions so non-root user can read config files and templates
 RUN chmod 644 /etc/jupyter/jupyter_server_config.py /etc/jupyter/oauth_authenticator.py && \
-  chmod -R 644 /opt/conda/share/jupyter/server/templates/
+  chmod -R 755 /opt/conda/share/jupyter/server/templates/ && \
+  find /opt/conda/share/jupyter/server/templates/ -type f -exec chmod 644 {} \;
 
 # ============================================================================
 # Stage 4: Network Isolation Setup
