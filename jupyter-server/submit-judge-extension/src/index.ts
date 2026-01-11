@@ -40,6 +40,18 @@ const submitIcon = new LabIcon({
   svgstr: submitIconSvg
 });
 
+// SVG string for the convert icon
+const convertIconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z"/>
+  <path d="M14 2v6h6"/>
+  <path d="M12 18v-6m0 0l-2 2m2-2l2 2" stroke="white" stroke-width="1.5" fill="none"/>
+</svg>`;
+
+const convertIcon = new LabIcon({
+  name: 'submit-judge:convert',
+  svgstr: convertIconSvg
+});
+
 /**
  * Initialization data for the submit-judge-extension
  */
@@ -201,9 +213,15 @@ const plugin: JupyterFrontEndPlugin<void> = {
               // Close loading dialog
               loadingDialog.dispose();
 
+              // Build success message with optional prejudging script output
+              let successMessage = `Submission successful! ${response.id ? 'ID: ' + response.id : ''}`;
+              if (response.prejudgingScriptOutput) {
+                successMessage += '\n\nPrejudging Script Output:\n\n' + response.prejudgingScriptOutput;
+              }
+
               await showDialog({
                 title: 'Success',
-                body: `Submission successful! ${response.id ? 'ID: ' + response.id : ''}`,
+                body: successMessage,
                 buttons: [Dialog.okButton()]
               });
             } catch (submitErr: any) {
@@ -214,9 +232,16 @@ const plugin: JupyterFrontEndPlugin<void> = {
           }
         } catch (err: any) {
           console.error('Submission error:', err);
+
+          // Build error message with optional prejudging script output
+          let errorMessage = `Error: ${err.message || err}`;
+          if (err.prejudgingScriptOutput) {
+            errorMessage += '\n\nPrejudging Script Output:\n\n' + err.prejudgingScriptOutput;
+          }
+
           await showDialog({
             title: 'Submission Failed',
-            body: `Error: ${err.message || err}`,
+            body: errorMessage,
             buttons: [Dialog.okButton()]
           });
         }
@@ -225,14 +250,145 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     console.log('Submit to Judge command registered');
 
-    // Add button to notebook toolbar
+    // Register the convert to Python command
+    console.log('Registering Convert to Python command...');
+    app.commands.addCommand('submit-judge:convert-to-py', {
+      label: 'Convert to .py',
+      caption: 'Convert current notebook to Python file',
+      icon: convertIcon,
+      isVisible: () => {
+        // Only show for .ipynb files
+        const current = notebookTracker.currentWidget;
+        if (!current) {
+          return false;
+        }
+        const path = current.context.path;
+        return path.toLowerCase().endsWith('.ipynb');
+      },
+      execute: async () => {
+        const current = notebookTracker.currentWidget;
+        if (!current) {
+          await showDialog({
+            title: 'No Notebook Open',
+            body: 'Please open a notebook file to convert.',
+            buttons: [Dialog.okButton()]
+          });
+          return;
+        }
+
+        const notebookPath = current.context.path;
+
+        // Check if it's a notebook file
+        if (!notebookPath.toLowerCase().endsWith('.ipynb')) {
+          await showDialog({
+            title: 'Not a Notebook',
+            body: 'This command only works with Jupyter notebook files (.ipynb).',
+            buttons: [Dialog.okButton()]
+          });
+          return;
+        }
+
+        try {
+          // Generate output path by replacing .ipynb with .py
+          const outputPath = notebookPath.replace(/\.ipynb$/i, '.py');
+
+          // Use JupyterLab's built-in export functionality
+          // Get the notebook content
+          const model = await app.serviceManager.contents.get(notebookPath, {
+            type: 'notebook',
+            content: true
+          });
+
+          if (!model || !model.content) {
+            throw new Error('Failed to read notebook content');
+          }
+
+          // Convert notebook to Python script
+          const notebook = model.content;
+          let pythonCode = '';
+
+          // Process each cell
+          if (notebook.cells) {
+            for (const cell of notebook.cells) {
+              if (cell.cell_type === 'code') {
+                // Add code cells directly
+                pythonCode += cell.source;
+                if (!pythonCode.endsWith('\n')) {
+                  pythonCode += '\n';
+                }
+                pythonCode += '\n';
+              } else if (cell.cell_type === 'markdown') {
+                // Add markdown cells as comments
+                const lines = (typeof cell.source === 'string' ? cell.source : cell.source.join('')).split('\n');
+                for (const line of lines) {
+                  pythonCode += '# ' + line + '\n';
+                }
+                pythonCode += '\n';
+              }
+            }
+          }
+
+          // Save the Python file
+          await app.serviceManager.contents.save(outputPath, {
+            type: 'file',
+            format: 'text',
+            content: pythonCode
+          });
+
+          await showDialog({
+            title: 'Conversion Successful',
+            body: `Notebook has been converted to: ${outputPath}`,
+            buttons: [Dialog.okButton()]
+          });
+
+          console.log('Notebook converted to Python:', outputPath);
+        } catch (err: any) {
+          console.error('Conversion error:', err);
+          await showDialog({
+            title: 'Conversion Failed',
+            body: `Error: ${err.message || err}`,
+            buttons: [Dialog.okButton()]
+          });
+        }
+      }
+    });
+
+    console.log('Convert to Python command registered');
+
+    // Add buttons to notebook toolbar
     notebookTracker.widgetAdded.connect((_sender, panel) => {
-      const button = new CommandToolbarButton({
+      // Add submit button
+      const submitButton = new CommandToolbarButton({
         commands: app.commands,
         id: 'submit-judge:submit'
       });
-      panel.toolbar.insertAfter('cellType', 'submit-to-judge', button);
-      console.log('Submit to Judge button added to notebook toolbar');
+      panel.toolbar.insertAfter('cellType', 'submit-to-judge', submitButton);
+
+      // Add convert button (only visible for .ipynb files)
+      const convertButton = new CommandToolbarButton({
+        commands: app.commands,
+        id: 'submit-judge:convert-to-py'
+      });
+      panel.toolbar.insertAfter('submit-to-judge', 'convert-to-py', convertButton);
+
+      // Update button visibility based on file type
+      const updateConvertButtonVisibility = () => {
+        const path = panel.context.path;
+        const isNotebook = path.toLowerCase().endsWith('.ipynb');
+        if (isNotebook) {
+          convertButton.show();
+        } else {
+          convertButton.hide();
+        }
+      };
+
+      // Initial visibility check
+      updateConvertButtonVisibility();
+
+      // Update visibility when path changes
+      panel.context.pathChanged.connect(updateConvertButtonVisibility);
+
+      console.log('Submit to Judge and Convert to Python buttons added to notebook toolbar');
     });
   }
 };

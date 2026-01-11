@@ -78,6 +78,38 @@ COPY templates/ /opt/conda/share/jupyter/server/templates/
 RUN chmod 644 /etc/jupyter/jupyter_server_config.py /etc/jupyter/oauth_authenticator.py && \
   chmod -R 644 /opt/conda/share/jupyter/server/templates/
 
+# ============================================================================
+# Stage 4: Network Isolation Setup
+# ============================================================================
+
+# Switch to root to install iptables and configure network isolation
+USER root
+
+# Install iptables and networking tools
+RUN apt-get update && \
+    apt-get install -y \
+        iptables \
+        iproute2 \
+        iputils-ping \
+        dnsutils && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Copy network isolation scripts
+COPY network-isolation.sh /usr/local/bin/network-isolation.sh
+COPY start-jupyter.sh /usr/local/bin/start-jupyter.sh
+
+# Make scripts executable
+RUN chmod +x /usr/local/bin/network-isolation.sh && \
+    chmod +x /usr/local/bin/start-jupyter.sh
+
+# Container starts as root to configure iptables
+# The start-jupyter.sh script will drop to NB_UID after network setup
+USER root
+
 WORKDIR /home/${NB_USER}
 
-USER ${NB_UID}
+# Override the base image's ENTRYPOINT to run our script directly as root
+ENTRYPOINT ["/usr/local/bin/start-jupyter.sh"]
+
+# # No CMD needed since ENTRYPOINT is executable
+# CMD []

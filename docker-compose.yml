@@ -7,6 +7,8 @@ services:
     env_file: ./jupyter-server/.env
     networks:
       - nitronet
+    cap_add:
+      - NET_ADMIN
   submission-proxy:
     build:
       context: ./submission-proxy
@@ -15,6 +17,7 @@ services:
     env_file: ./submission-proxy/.env
     secrets:
       - s3_access_key
+      - session_whitelist_bypass_key
     networks:
       - nitronet
 networks:
@@ -24,3 +27,5 @@ networks:
 secrets:
   s3_access_key:
     file: ./secrets/s3_access_key
+  session_whitelist_bypass_key:
+    file: ./secrets/session_whitelist_bypass_key

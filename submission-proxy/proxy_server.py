@@ -10,6 +10,9 @@ Environment variables:
 - ORGANIZATION_SLUG: Organization identifier
 - COMPETITION_SLUG: Competition identifier
 - PROXY_PORT: Port to run proxy server on (default: 9000)
+- USE_PREJUDGING_SCRIPT_CACHE: Set to "0" to disable caching and download scripts every time (default: "1")
+- SESSION_WHITELIST_BYPASS_KEY_FILE: Path to file containing session whitelist bypass key
+- SESSION_WHITELIST_BYPASS_KEY: Fallback session whitelist bypass key (if file not found)
 """
 
 import os
@@ -23,8 +26,6 @@ import boto3
 from botocore.client import Config
 
 
-
-
 def get_s3_secret_key():
     """Read S3 secret key from secrets file"""
     secret_file = os.environ.get('S3_ACCESS_KEY_FILE', '')
@@ -32,6 +33,15 @@ def get_s3_secret_key():
         with open(secret_file, 'r') as f:
             return f.read().strip()
     return os.environ.get('S3_SECRET_ACCESS_KEY', '')
+
+
+def get_session_whitelist_bypass_key():
+    """Read session whitelist bypass key from secrets file"""
+    secret_file = os.environ.get('SESSION_WHITELIST_BYPASS_KEY_FILE', '')
+    if secret_file and os.path.exists(secret_file):
+        with open(secret_file, 'r') as f:
+            return f.read().strip()
+    return os.environ.get('SESSION_WHITELIST_BYPASS_KEY', '')
 
 
 def get_s3_client():
@@ -50,40 +60,41 @@ def get_s3_client():
     )
 
 
-def download_script_from_s3(org_slug, comp_slug, task_id):
-    """Download the preprocessing script from S3 bucket
+def download_file_from_s3(org_slug, comp_slug, task_id, filename):
+    """Download a file from S3 bucket
 
     Args:
         org_slug: Organization slug
         comp_slug: Competition slug
         task_id: Task ID from the request path
+        filename: The final part of the S3 key (e.g., 'pre_judging_script', 'test_data')
 
     Returns:
-        Path to the downloaded script file
+        Path to the downloaded file
     """
     bucket = os.environ.get('S3_BUCKET', '')
 
     if not bucket:
         raise ValueError("S3_BUCKET must be set")
 
-    # Build the script key: org_slug/comp_slug/task_id/pre_judging_script
-    script_key = f"{org_slug}/{comp_slug}/{task_id}/pre_judging_script"
+    # Build the key: org_slug/comp_slug/task_id/filename
+    file_key = f"{org_slug}/{comp_slug}/{task_id}/{filename}"
 
     s3_client = get_s3_client()
 
-    # Create a temporary file to store the script
-    temp_file = tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False)
+    # Create a temporary file
+    temp_file = tempfile.NamedTemporaryFile(mode='w', delete=False)
     temp_path = temp_file.name
     temp_file.close()
 
     try:
-        # Download the script from S3
-        s3_client.download_file(bucket, script_key, temp_path)
+        # Download the file from S3
+        s3_client.download_file(bucket, file_key, temp_path)
 
         # Write the contents to stdout for docker logs
         with open(temp_path, 'r') as f:
             file_contents = f.read()
-            sys.stdout.write(f"Downloaded script from S3 (key: {script_key}):\n")
+            sys.stdout.write(f"Downloaded {filename} from S3 (key: {file_key}):\n")
             sys.stdout.write("=" * 80 + "\n")
             sys.stdout.write(file_contents)
             sys.stdout.write("\n" + "=" * 80 + "\n")
@@ -94,7 +105,7 @@ def download_script_from_s3(org_slug, comp_slug, task_id):
         # Clean up temp file on error
         if os.path.exists(temp_path):
             os.unlink(temp_path)
-        raise Exception(f"Failed to download script from S3 (key: {script_key}): {str(e)}")
+        raise Exception(f"Failed to download {filename} from S3 (key: {file_key}): {str(e)}")
 
 
 class ProxyHandler(web.RequestHandler):
@@ -122,8 +133,56 @@ class GenericProxyHandler(ProxyHandler):
         '/tasks': '/organization/{org}/competition/{comp}/tasks'
     }
 
-    # Class-level cache for pre-judging scripts: {task_id: script_path}
-    _pre_judging_script_cache = {}
+    # Class-level cache for files: {(task_id, filename): file_path}
+    _file_cache = {}
+
+    # Session whitelist bypass key (loaded on startup)
+    _session_bypass_key = None
+
+    def _get_cached_file(self, task_id, filename):
+        """
+        Retrieve a file from S3 with caching support.
+
+        Args:
+            task_id: Task ID
+            filename: Filename to retrieve (e.g., 'pre_judging_script', 'test_data')
+
+        Returns:
+            Path to the cached or downloaded file, or None if file doesn't exist
+        """
+        # Check if we should use cache (default: yes)
+        use_cache = os.environ.get('USE_PREJUDGING_SCRIPT_CACHE', '1') != '0'
+
+        # Create cache key
+        cache_key = (task_id, filename)
+
+        # Check if file is already cached
+        if use_cache and cache_key in self._file_cache:
+            cached_path = self._file_cache[cache_key]
+            sys.stdout.write(f"Using cached {filename} for task {task_id}\n")
+            sys.stdout.flush()
+            return cached_path
+
+        # Get organization and competition slugs from environment
+        org_slug = os.environ.get('ORGANIZATION_SLUG', '')
+        comp_slug = os.environ.get('COMPETITION_SLUG', '')
+
+        if not org_slug or not comp_slug:
+            sys.stdout.write("ORGANIZATION_SLUG and COMPETITION_SLUG must be set\n")
+            sys.stdout.flush()
+            return None
+
+        # Download file from S3
+        try:
+            file_path = download_file_from_s3(org_slug, comp_slug, task_id, filename)
+            self._file_cache[cache_key] = file_path
+            sys.stdout.write(f"Downloaded and cached {filename} for task: {task_id}\n")
+            sys.stdout.flush()
+            return file_path
+        except Exception as e:
+            sys.stdout.write(f"Failed to download {filename} for task {task_id}: {str(e)}\n")
+            sys.stdout.flush()
+            return None
 
     def _rebuild_multipart_body(self, files_dict, arguments_dict, content_type):
         """Rebuild multipart form data body from files and arguments"""
@@ -175,10 +234,10 @@ class GenericProxyHandler(ProxyHandler):
             body: The request body (bytes)
 
         Returns:
-            Processed body (bytes) to forward to judge
+            Tuple of (processed body (bytes), prejudging_script_output (str), preprocessing_succeeded (bool))
         """
-        contestant_output_file = None
-        submission_file = None
+        temp_dir = None
+        script_output = ""
 
         try:
             # Extract task ID from path (e.g., '/task/123/submit' -> '123')
@@ -187,69 +246,79 @@ class GenericProxyHandler(ProxyHandler):
             if not match:
                 sys.stdout.write(f"Could not extract task ID from path: {path}\n")
                 sys.stdout.flush()
-                return body
+                return body, script_output, True  # No script to run, continue with original body
 
             task_id = match.group(1)
 
-            # Check if script is already cached
-            if task_id not in self._pre_judging_script_cache:
-                # Get organization and competition slugs from environment
-                org_slug = os.environ.get('ORGANIZATION_SLUG', '')
-                comp_slug = os.environ.get('COMPETITION_SLUG', '')
+            pre_judging_script_path = self._get_cached_file(task_id, 'pre_judging_script')
+            test_data_path = self._get_cached_file(task_id, 'test_data')
 
-                if not org_slug or not comp_slug:
-                    sys.stdout.write("ORGANIZATION_SLUG and COMPETITION_SLUG must be set\n")
-                    sys.stdout.flush()
-                    return body
-
-                # Download and cache the preprocessing script from S3
-                script_path = download_script_from_s3(org_slug, comp_slug, task_id)
-                self._pre_judging_script_cache[task_id] = script_path
-                sys.stdout.write(f"Downloaded and cached pre-judging script for task: {task_id}\n")
-                sys.stdout.flush()
-            else:
-                script_path = self._pre_judging_script_cache[task_id]
+            # If no pre-judging script exists, continue with original body
+            if not pre_judging_script_path:
+                return body, script_output, True
 
             # Check if we have multipart files
             if not hasattr(self.request, 'files') or 'output' not in self.request.files:
                 sys.stdout.write("No output file found in request\n")
                 sys.stdout.flush()
-                return body
+                return body, script_output, True
 
             # Get the output file (contestant output)
             output_files = self.request.files.get('output', [])
             if not output_files:
                 sys.stdout.write("No output file in multipart data\n")
                 sys.stdout.flush()
-                return body
+                return body, script_output, True
 
             contestant_output = output_files[0]['body']
 
-            # Write contestant output to temporary file
-            contestant_output_file = tempfile.NamedTemporaryFile(mode='wb', suffix='_contestant_output', delete=False)
-            contestant_output_file.write(contestant_output)
-            contestant_output_file.close()
+            # Create a temporary directory for the preprocessing
+            temp_dir = tempfile.mkdtemp()
+            contestant_output_path = os.path.join(temp_dir, 'contestant_output')
+            submission_csv_path = os.path.join(temp_dir, 'submission.csv')
 
-            # Create temporary file for submission.csv output
-            submission_file = tempfile.NamedTemporaryFile(mode='wb', suffix='_submission.csv', delete=False)
-            submission_file.close()
+            # Write contestant output to file named "contestant_output"
+            with open(contestant_output_path, 'wb') as f:
+                f.write(contestant_output)
+
+            # Copy test_data to temp directory if available
+            if test_data_path:
+                import shutil
+                test_data_dest = os.path.join(temp_dir, 'test_data')
+                shutil.copy(test_data_path, test_data_dest)
+                sys.stdout.write(f"Copied test_data to preprocessing directory\n")
+                sys.stdout.flush()
 
             # Run the preprocessing script
             result = subprocess.run(
-                ['python3', script_path, contestant_output_file.name, submission_file.name],
+                ['python3', pre_judging_script_path],
+                cwd=temp_dir,  # Run in temp directory so script finds files
                 capture_output=True,
                 timeout=30  # 30 second timeout for script execution
             )
 
+            # Capture stdout and stderr output from the script
+            script_output = result.stdout.decode('utf-8') if result.stdout else ''
+            script_stderr = result.stderr.decode('utf-8') if result.stderr else ''
+
             if result.returncode != 0:
-                error_msg = result.stderr.decode('utf-8') if result.stderr else 'Unknown error'
-                sys.stdout.write(f"Preprocessing script failed: {error_msg}\n")
+                # Include stderr in the output if script failed
+                if script_stderr:
+                    script_output = script_output + '\n\nErrors:\n' + script_stderr if script_output else script_stderr
+                sys.stdout.write(f"Prejudging script failed with exit code {result.returncode}\n")
                 sys.stdout.flush()
-                return body
+                return body, script_output, False  # Failed, don't forward to judge
 
             # Read the generated submission.csv
-            with open(submission_file.name, 'rb') as f:
+            with open(submission_csv_path, 'rb') as f:
                 submission_content = f.read()
+
+            # Log the processed output
+            sys.stdout.write("Processed output:\n")
+            sys.stdout.write("=" * 80 + "\n")
+            sys.stdout.write(submission_content.decode('utf-8'))
+            sys.stdout.write("\n" + "=" * 80 + "\n")
+            sys.stdout.flush()
 
             # Replace the output file with submission.csv
             modified_files = dict(self.request.files)
@@ -267,31 +336,54 @@ class GenericProxyHandler(ProxyHandler):
                 content_type
             )
 
-            return processed_body if processed_body else body
+            return (processed_body if processed_body else body), script_output, True
 
         except Exception as e:
-            sys.stdout.write(f"Error in preprocessing: {str(e)}\n")
+            error_msg = f"Error in preprocessing: {str(e)}"
+            sys.stdout.write(f"{error_msg}\n")
             sys.stdout.flush()
             import traceback
             traceback.print_exc()
-            # Return original body if any error occurs
-            return body
+            # Include exception in script output and fail preprocessing
+            script_output = script_output + f'\n\n{error_msg}' if script_output else error_msg
+            return body, script_output, False
 
         finally:
-            # Clean up temporary files
-            if contestant_output_file and os.path.exists(contestant_output_file.name):
+            # Clean up temporary directory
+            if temp_dir and os.path.exists(temp_dir):
                 try:
-                    os.unlink(contestant_output_file.name)
+                    import shutil
+                    shutil.rmtree(temp_dir)
                 except Exception as e:
-                    sys.stdout.write(f"Failed to clean up contestant output file: {str(e)}\n")
+                    sys.stdout.write(f"Failed to clean up temp directory: {str(e)}\n")
                     sys.stdout.flush()
 
-            if submission_file and os.path.exists(submission_file.name):
-                try:
-                    os.unlink(submission_file.name)
-                except Exception as e:
-                    sys.stdout.write(f"Failed to clean up submission file: {str(e)}\n")
-                    sys.stdout.flush()
+    def _write_response_with_headers(self, response_headers, body, exclude_content_length=False):
+        """
+        Write response body and headers, optionally recalculating Content-Length.
+
+        Args:
+            response_headers: HTTP headers from the response
+            body: Response body (bytes or str)
+            exclude_content_length: If True, recalculate Content-Length for modified body
+        """
+        # Convert body to bytes if it's a string
+        if isinstance(body, str):
+            body = body.encode('utf-8')
+
+        # Forward response headers
+        for name, value in response_headers.get_all():
+            if name.lower() in ('transfer-encoding', 'content-encoding'):
+                continue
+            if exclude_content_length and name.lower() == 'content-length':
+                continue
+            self.set_header(name, value)
+
+        # Set correct Content-Length if we modified the body
+        if exclude_content_length:
+            self.set_header('Content-Length', str(len(body)))
+
+        self.write(body)
 
     async def _forward_request(self, path=''):
         """Forward request to judge API, applying path transformation if needed"""
@@ -306,8 +398,23 @@ class GenericProxyHandler(ProxyHandler):
 
         # Preprocess submission data if this is a submit request
         request_body = self.request.body
+        script_output = ""
+        preprocessing_succeeded = True
         if '/submit' in path:
-            request_body = await self._preprocess_submit(path, request_body)
+            request_body, script_output, preprocessing_succeeded = await self._preprocess_submit(path, request_body)
+
+            # If prejudging script failed, return error immediately without forwarding to judge
+            if not preprocessing_succeeded:
+                self.set_status(400)
+                error_response = {
+                    "error": "Prejudging script failed:",
+                    "prejudgingScriptOutput": script_output
+                }
+                error_body = json.dumps(error_response)
+                self.set_header('Content-Type', 'application/json')
+                self.set_header('Content-Length', str(len(error_body.encode('utf-8'))))
+                self.write(error_body)
+                return
 
         # Transform path if needed
         if path in self.PATH_TRANSFORMS:
@@ -336,6 +443,10 @@ class GenericProxyHandler(ProxyHandler):
             if name.lower() not in ('host', 'content-length'):
                 headers[name] = value
 
+        # Add session whitelist bypass key header if available
+        if self._session_bypass_key:
+            headers['X-Session-Whitelist-Bypass-Key'] = self._session_bypass_key
+
         # Forward request
         http_client = httpclient.AsyncHTTPClient()
 
@@ -351,29 +462,49 @@ class GenericProxyHandler(ProxyHandler):
 
             response = await http_client.fetch(request)
 
-            # Forward response headers
-            for name, value in response.headers.get_all():
-                if name.lower() not in ('transfer-encoding', 'content-encoding'):
-                    self.set_header(name, value)
-
             # Forward response
             self.set_status(response.code)
-            self.write(response.body)
+
+            # If this is a submit request, inject prejudging script output into JSON response
+            if '/submit' in path and script_output:
+                try:
+                    response_data = json.loads(response.body)
+                    response_data['prejudgingScriptOutput'] = script_output
+                    modified_body = json.dumps(response_data)
+                    self._write_response_with_headers(response.headers, modified_body, exclude_content_length=True)
+                except (json.JSONDecodeError, ValueError):
+                    # If response is not JSON, forward as-is
+                    self._write_response_with_headers(response.headers, response.body)
+            else:
+                self._write_response_with_headers(response.headers, response.body)
 
         except httpclient.HTTPError as e:
             # Forward error response
             self.set_status(e.code if e.code else 500)
-            if e.response:
-                for name, value in e.response.headers.get_all():
-                    if name.lower() not in ('transfer-encoding', 'content-encoding'):
-                        self.set_header(name, value)
-                if e.response.body:
-                    self.write(e.response.body)
+            if e.response and e.response.body:
+                # If this is a submit request, inject prejudging script output into error response
+                if '/submit' in path and script_output:
+                    try:
+                        response_data = json.loads(e.response.body)
+                        response_data['prejudgingScriptOutput'] = script_output
+                        modified_body = json.dumps(response_data)
+                        self._write_response_with_headers(e.response.headers, modified_body, exclude_content_length=True)
+                    except (json.JSONDecodeError, ValueError):
+                        # If response is not JSON, forward as-is
+                        self._write_response_with_headers(e.response.headers, e.response.body)
+                else:
+                    self._write_response_with_headers(e.response.headers, e.response.body)
         except Exception as e:
             # Handle unexpected errors
             self.set_status(500)
+            error_response = {"error": str(e)}
+            if '/submit' in path and script_output:
+                error_response['prejudgingScriptOutput'] = script_output
+
+            error_body = json.dumps(error_response)
             self.set_header('Content-Type', 'application/json')
-            self.write(f'{{"error": "{str(e)}"}}')
+            self.set_header('Content-Length', str(len(error_body.encode('utf-8'))))
+            self.write(error_body)
 
     async def get(self, path=''):
         await self._forward_request(path)
@@ -413,6 +544,9 @@ if __name__ == "__main__":
     org_slug = os.environ.get('ORGANIZATION_SLUG', 'not set')
     comp_slug = os.environ.get('COMPETITION_SLUG', 'not set')
 
+    # Load session whitelist bypass key on startup
+    GenericProxyHandler._session_bypass_key = get_session_whitelist_bypass_key()
+
     app = make_app()
     app.listen(port)
 
@@ -420,6 +554,7 @@ if __name__ == "__main__":
     sys.stdout.write(f"Forwarding to: {judge_url}\n")
     sys.stdout.write(f"Organization: {org_slug}\n")
     sys.stdout.write(f"Competition: {comp_slug}\n")
+    sys.stdout.write(f"Session bypass key loaded: {'Yes' if GenericProxyHandler._session_bypass_key else 'No'}\n")
     sys.stdout.flush()
 
     ioloop.IOLoop.current().start()

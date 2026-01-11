@@ -153,13 +153,17 @@ export async function submitToJudge(
 
   if (!response.ok) {
     let errorMessage = `Submission failed: ${response.statusText}`;
+    let prejudgingScriptOutput = '';
     try {
       const error = await response.json();
       errorMessage = error.message || error.error || error.details || errorMessage;
+      prejudgingScriptOutput = error.prejudgingScriptOutput || '';
     } catch {
       // If response is not JSON, use default error message
     }
-    throw new Error(errorMessage);
+    const error: any = new Error(errorMessage);
+    error.prejudgingScriptOutput = prejudgingScriptOutput;
+    throw error;
   }
 
   return await response.json();
