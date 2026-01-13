@@ -139,6 +139,9 @@ class GenericProxyHandler(ProxyHandler):
     # Session whitelist bypass key (loaded on startup)
     _session_bypass_key = None
 
+    # Path to fallback no-op pre-judging script
+    _no_op_script_path = os.path.join(os.path.dirname(__file__), 'no_op.py')
+
     def _get_cached_file(self, task_id, filename):
         """
         Retrieve a file from S3 with caching support.
@@ -182,6 +185,13 @@ class GenericProxyHandler(ProxyHandler):
         except Exception as e:
             sys.stdout.write(f"Failed to download {filename} for task {task_id}: {str(e)}\n")
             sys.stdout.flush()
+
+            # Use fallback no-op script if this is a pre_judging_script
+            if filename == 'pre_judging_script' and os.path.exists(self._no_op_script_path):
+                sys.stdout.write(f"Using fallback no-op script for task {task_id}\n")
+                sys.stdout.flush()
+                return self._no_op_script_path
+
             return None
 
     def _rebuild_multipart_body(self, files_dict, arguments_dict, content_type):
@@ -253,7 +263,8 @@ class GenericProxyHandler(ProxyHandler):
             pre_judging_script_path = self._get_cached_file(task_id, 'pre_judging_script')
             test_data_path = self._get_cached_file(task_id, 'test_data')
 
-            # If no pre-judging script exists, continue with original body
+            # If no pre-judging script exists (even fallback failed), continue with original body
+            # Note: _get_cached_file returns no_op.py as fallback if S3 download fails
             if not pre_judging_script_path:
                 return body, script_output, True
 

@@ -100,7 +100,8 @@ class OAuthLoginHandler(JupyterHandler):
                 self.finish({'error': result['error']})
             elif result:
                 # Store tokens securely in encrypted cookie
-                cookie_max_age_days = identity_provider.get_cookie_max_age_days(result.get('exp'))
+                # Cookie should expire when refresh token expires, not access token
+                cookie_max_age_days = identity_provider.get_cookie_max_age_days(result.get('refresh_token_exp'))
 
                 self.set_secure_cookie(
                     'oauth_tokens',
@@ -170,8 +171,18 @@ class JudgeConfigHandler(JupyterHandler):
         self.set_status(204)
         self.finish()
 
-    def get(self):
-        """Return minimal judge configuration including access token"""
+    async def get(self):
+        """Return minimal judge configuration including access token
+
+        Note: If this handler is executing, it means get_user() was called by Jupyter's
+        authentication system and returned successfully. This guarantees the user is
+        authenticated. We simply read the access token from the cookie and return it.
+
+        Important: Due to how Tornado handles cookies, we read the incoming cookie value
+        (from the request), not the updated value that get_user() may have just written
+        (to the response). This is fine - if get_user() refreshed the token, the browser
+        will receive the new cookie and use it on the next request.
+        """
         import os
 
         # Get tokens from cookie
@@ -292,14 +303,19 @@ class OAuthIdentityProvider(IdentityProvider):
             access_token = tokens.get('access_token') or tokens.get('accessToken')
             refresh_token = tokens.get('refresh_token') or tokens.get('refreshToken')
 
-            # Decode exp from JWT access token
-            jwt_payload = self.decode_jwt_payload(access_token) if access_token else None
-            exp = jwt_payload.get('exp') if jwt_payload else None
+            # Decode exp from JWT access token (for checking if access token is expired)
+            access_jwt_payload = self.decode_jwt_payload(access_token) if access_token else None
+            access_token_exp = access_jwt_payload.get('exp') if access_jwt_payload else None
+
+            # Decode exp from JWT refresh token (for cookie expiration)
+            refresh_jwt_payload = self.decode_jwt_payload(refresh_token) if refresh_token else None
+            refresh_token_exp = refresh_jwt_payload.get('exp') if refresh_jwt_payload else None
 
             return {
                 'access_token': access_token,
                 'refresh_token': refresh_token,
-                'exp': exp,
+                'access_token_exp': access_token_exp,
+                'refresh_token_exp': refresh_token_exp,
                 'username': response_username
             }
 
@@ -340,13 +356,19 @@ class OAuthIdentityProvider(IdentityProvider):
             access_token = tokens.get('access_token') or tokens.get('accessToken')
             new_refresh_token = tokens.get('refresh_token') or tokens.get('refreshToken', refresh_token)
 
-            jwt_payload = self.decode_jwt_payload(access_token) if access_token else None
-            exp = jwt_payload.get('exp') if jwt_payload else None
+            # Decode exp from JWT access token (for checking if access token is expired)
+            access_jwt_payload = self.decode_jwt_payload(access_token) if access_token else None
+            access_token_exp = access_jwt_payload.get('exp') if access_jwt_payload else None
+
+            # Decode exp from JWT refresh token (for cookie expiration)
+            refresh_jwt_payload = self.decode_jwt_payload(new_refresh_token) if new_refresh_token else None
+            refresh_token_exp = refresh_jwt_payload.get('exp') if refresh_jwt_payload else None
 
             return {
                 'access_token': access_token,
                 'refresh_token': new_refresh_token,
-                'exp': exp,
+                'access_token_exp': access_token_exp,
+                'refresh_token_exp': refresh_token_exp,
                 'username': username
             }
 
@@ -401,21 +423,21 @@ class OAuthIdentityProvider(IdentityProvider):
             username = tokens.get('username')
             access_token = tokens.get('access_token')
             refresh_token = tokens.get('refresh_token')
-            exp = tokens.get('exp')
+            access_token_exp = tokens.get('access_token_exp')
 
             if not username or not access_token:
                 return None
 
-            # Check if token is expired
-            if self.is_token_expired(exp):
+            # Check if access token is expired
+            if self.is_token_expired(access_token_exp):
                 self.log.info(f"Access token expired for user {username}, attempting refresh")
 
                 if refresh_token:
                     new_tokens = await self.refresh_access_token(refresh_token, username)
 
                     if new_tokens:
-                        # Update stored tokens
-                        cookie_max_age_days = self.get_cookie_max_age_days(new_tokens.get('exp'))
+                        # Update stored tokens, cookie expires when refresh token expires
+                        cookie_max_age_days = self.get_cookie_max_age_days(new_tokens.get('refresh_token_exp'))
                         handler.set_secure_cookie(
                             'oauth_tokens',
                             json.dumps(new_tokens),
@@ -433,7 +455,7 @@ class OAuthIdentityProvider(IdentityProvider):
                     self.log.warning(f"Token expired and no refresh token for user {username}")
                     return None
 
-            # Token is still valid
+            # Access token is still valid
             return User(username=username)
 
         except Exception as e:

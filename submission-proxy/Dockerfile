@@ -6,8 +6,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy proxy server
+# Copy proxy server and fallback script
 COPY proxy_server.py .
+COPY no_op.py .
 
 # Expose proxy port
 EXPOSE 9000
