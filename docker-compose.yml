@@ -2,6 +2,7 @@ services:
   jupyter-server:
     build:
       context: ./jupyter-server
+    container_name: jupyter-server
     ports:
       - "8888:8888"
     env_file: ./jupyter-server/.env
@@ -12,6 +13,7 @@ services:
   submission-proxy:
     build:
       context: ./submission-proxy
+    container_name: submission-proxy
     ports:
       - "9000:9000"
     env_file: ./submission-proxy/.env

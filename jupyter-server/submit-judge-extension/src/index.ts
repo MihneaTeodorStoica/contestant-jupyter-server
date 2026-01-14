@@ -14,7 +14,7 @@ import { LabIcon } from '@jupyterlab/ui-components';
 import { CommandToolbarButton, Dialog, showDialog } from '@jupyterlab/apputils';
 import { IFileBrowserFactory } from '@jupyterlab/filebrowser';
 
-import { fetchConfig, fetchTasks, createFormData, submitToJudge } from './api';
+import { fetchConfig, fetchTasks, submitToJudge } from './api';
 import { SubmissionDialogWidget } from './dialog';
 
 // SVG string for the Nitro logo icon
@@ -193,21 +193,15 @@ const plugin: JupyterFrontEndPlugin<void> = {
             loadingDialog.launch();
 
             try {
-              // Submit
-              console.log('Creating form data...');
-              const payload = await createFormData(
-                formData.sourceCodePath,
-                formData.outputPath,
-                formData.note,
-                app.serviceManager.contents
-              );
-
-              console.log('Submitting to judge...');
+              // Submit with file paths (proxy will fetch files from configured Jupyter URL)
+              console.log('Submitting to judge with file paths...');
               const response = await submitToJudge(
                 config.proxyUrl,
                 config.accessToken,
                 formData.taskId,
-                payload
+                formData.sourceCodePath,
+                formData.outputPath,
+                formData.note
               );
 
               // Close loading dialog

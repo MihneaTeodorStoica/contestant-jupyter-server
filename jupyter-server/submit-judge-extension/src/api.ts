@@ -3,7 +3,6 @@
  */
 
 import { JupyterFrontEnd } from '@jupyterlab/application';
-import { Contents } from '@jupyterlab/services';
 
 /**
  * Judge configuration from server
@@ -19,6 +18,30 @@ export interface IJudgeConfig {
 export interface ITask {
   id: number;
   title: string;
+}
+
+/**
+ * Parse error response from API
+ */
+function parseErrorResponse(response: Response, responseText: string): {
+  message: string;
+  prejudgingOutput: string;
+} {
+  try {
+    const error = JSON.parse(responseText);
+    const message = error.message || error.error || error.details ||
+                    error.detail || error.msg || error.errorMessage ||
+                    error.reason || responseText || `Submission failed: ${response.statusText}`;
+    return {
+      message,
+      prejudgingOutput: error.prejudgingScriptOutput || ''
+    };
+  } catch {
+    return {
+      message: responseText || `Submission failed: ${response.statusText}`,
+      prejudgingOutput: ''
+    };
+  }
 }
 
 /**
@@ -63,106 +86,64 @@ export async function fetchTasks(
 }
 
 /**
- * Convert base64 string to Blob
- */
-function base64ToBlob(base64: string): Blob {
-  const byteCharacters = atob(base64);
-  const byteNumbers = new Array(byteCharacters.length);
-
-  for (let i = 0; i < byteCharacters.length; i++) {
-    byteNumbers[i] = byteCharacters.charCodeAt(i);
-  }
-
-  const byteArray = new Uint8Array(byteNumbers);
-  return new Blob([byteArray]);
-}
-
-/**
- * Read file contents as base64
- */
-export async function readFileAsBase64(
-  path: string,
-  contentsManager: Contents.IManager
-): Promise<string> {
-  const model = await contentsManager.get(path, {
-    type: 'file',
-    format: 'base64',
-    content: true
-  });
-
-  if (!model || !model.content) {
-    throw new Error(`Failed to read file: ${path}`);
-  }
-
-  return model.content;
-}
-
-/**
- * Create multipart form data with files
- */
-export async function createFormData(
-  sourceCodePath: string,
-  outputPath: string,
-  note: string,
-  contentsManager: Contents.IManager
-): Promise<FormData> {
-  // Read files as base64
-  const sourceContent = await readFileAsBase64(sourceCodePath, contentsManager);
-  const outputContent = await readFileAsBase64(outputPath, contentsManager);
-
-  // Convert base64 to Blob
-  const sourceBlob = base64ToBlob(sourceContent);
-  const outputBlob = base64ToBlob(outputContent);
-
-  // Extract filenames
-  const sourceFilename = sourceCodePath.split('/').pop() || 'source';
-  const outputFilename = outputPath.split('/').pop() || 'output';
-
-  // Create FormData
-  const formData = new FormData();
-  formData.append('sourceCode', sourceBlob, sourceFilename);
-  formData.append('output', outputBlob, outputFilename);
-
-  // Only append note if it's not empty
-  if (note) {
-    formData.append('note', note);
-  }
-
-  return formData;
-}
-
-/**
  * Submit to proxy server (which forwards to judge API)
+ * Sends file paths instead of file data - proxy fetches files from Jupyter
  */
 export async function submitToJudge(
   proxyUrl: string,
   accessToken: string,
   taskId: string,
-  formData: FormData
+  sourceCodePath: string,
+  outputPath: string,
+  note: string
 ): Promise<any> {
   const url = `${proxyUrl}/task/${taskId}/submit`;
+
+  console.log('[submitToJudge] Submitting to URL:', url);
+  console.log('[submitToJudge] Task ID:', taskId);
+  console.log('[submitToJudge] Source code path:', sourceCodePath);
+  console.log('[submitToJudge] Output path:', outputPath);
+  console.log('[submitToJudge] Starting submission at', new Date().toISOString());
+
+  // Send JSON payload with file paths - proxy will fetch files from configured Jupyter URL
+  // Omit note field if empty
+  const payloadData: any = {
+    sourceCodePath,
+    outputPath
+  };
+
+  if (note && note.trim()) {
+    payloadData.note = note;
+  }
+
+  const payload = JSON.stringify(payloadData);
+
+  console.log('[submitToJudge] Payload size:', payload.length, 'bytes');
 
   const response = await fetch(url, {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${accessToken}`
-      // Don't set Content-Type - browser will set it with boundary for multipart
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json'
     },
-    body: formData
+    body: payload,
+    credentials: 'include' // Include cookies for Jupyter session
   });
 
+  console.log('[submitToJudge] Response received at', new Date().toISOString());
+  console.log('[submitToJudge] Response status:', response.status, response.statusText);
+
   if (!response.ok) {
-    let errorMessage = `Submission failed: ${response.statusText}`;
-    let prejudgingScriptOutput = '';
-    try {
-      const error = await response.json();
-      errorMessage = error.message || error.error || error.details || errorMessage;
-      prejudgingScriptOutput = error.prejudgingScriptOutput || '';
-    } catch {
-      // If response is not JSON, use default error message
-    }
-    const error: any = new Error(errorMessage);
-    error.prejudgingScriptOutput = prejudgingScriptOutput;
+    // Get raw response text for logging
+    const responseText = await response.text();
+    console.log('[submitToJudge] Error response body (raw):', responseText);
+
+    // Parse error response
+    const parsed = parseErrorResponse(response, responseText);
+    console.log('[submitToJudge] Parsed error message:', parsed.message);
+
+    const error: any = new Error(parsed.message);
+    error.prejudgingScriptOutput = parsed.prejudgingOutput;
     throw error;
   }
 

@@ -99,7 +99,10 @@ class OAuthLoginHandler(JupyterHandler):
                 self.set_status(401)
                 self.finish({'error': result['error']})
             elif result:
-                # Store tokens securely in encrypted cookie
+                # Store in memory cache
+                identity_provider._token_cache[result['username']] = result
+
+                # Store tokens securely in encrypted cookie for persistence
                 # Cookie should expire when refresh token expires, not access token
                 cookie_max_age_days = identity_provider.get_cookie_max_age_days(result.get('refresh_token_exp'))
 
@@ -175,24 +178,32 @@ class JudgeConfigHandler(JupyterHandler):
         """Return minimal judge configuration including access token
 
         Note: If this handler is executing, it means get_user() was called by Jupyter's
-        authentication system and returned successfully. This guarantees the user is
-        authenticated. We simply read the access token from the cookie and return it.
-
-        Important: Due to how Tornado handles cookies, we read the incoming cookie value
-        (from the request), not the updated value that get_user() may have just written
-        (to the response). This is fine - if get_user() refreshed the token, the browser
-        will receive the new cookie and use it on the next request.
+        authentication system and returned successfully. We read the access token from
+        the in-memory cache (populated by get_user()) which is always up-to-date.
         """
         import os
 
-        # Get tokens from cookie
+        # Get username from cookie to look up in cache
         tokens_cookie = self.get_secure_cookie('oauth_tokens')
         access_token = ''
 
         if tokens_cookie:
             try:
                 tokens = json.loads(tokens_cookie.decode('utf-8'))
-                access_token = tokens.get('access_token', '')
+                username = tokens.get('username')
+
+                # Try to get token from in-memory cache first (most up-to-date)
+                identity_provider = self.settings.get('identity_provider')
+                if identity_provider and username:
+                    cached_tokens = identity_provider._token_cache.get(username)
+                    if cached_tokens:
+                        access_token = cached_tokens.get('access_token', '')
+                    else:
+                        # Fallback to cookie if cache miss
+                        access_token = tokens.get('access_token', '')
+                else:
+                    access_token = tokens.get('access_token', '')
+
             except Exception as e:
                 self.log.error(f"Error reading tokens: {e}")
 
@@ -228,6 +239,8 @@ class OAuthIdentityProvider(IdentityProvider):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.http_client = AsyncHTTPClient()
+        # In-memory token cache: {username: {access_token, refresh_token, access_token_exp, refresh_token_exp}}
+        self._token_cache = {}
 
     def decode_jwt_payload(self, token):
         """
@@ -364,6 +377,8 @@ class OAuthIdentityProvider(IdentityProvider):
             refresh_jwt_payload = self.decode_jwt_payload(new_refresh_token) if new_refresh_token else None
             refresh_token_exp = refresh_jwt_payload.get('exp') if refresh_jwt_payload else None
 
+            self.log.info(f"Token refreshed successfully for user {username}")
+
             return {
                 'access_token': access_token,
                 'refresh_token': new_refresh_token,
@@ -408,58 +423,59 @@ class OAuthIdentityProvider(IdentityProvider):
             return False
 
     async def get_user(self, handler):
-        """
-        Get the authenticated user from the request.
-        This is called by Jupyter Server on every request.
-        """
-        # Check for OAuth tokens cookie
+        """Get authenticated user, using in-memory cache with cookie fallback."""
         tokens_cookie = handler.get_secure_cookie('oauth_tokens')
-
         if not tokens_cookie:
             return None
 
         try:
             tokens = json.loads(tokens_cookie.decode('utf-8'))
             username = tokens.get('username')
-            access_token = tokens.get('access_token')
-            refresh_token = tokens.get('refresh_token')
-            access_token_exp = tokens.get('access_token_exp')
-
-            if not username or not access_token:
+            if not username:
                 return None
 
-            # Check if access token is expired
-            if self.is_token_expired(access_token_exp):
+            # Get from cache or load from cookie
+            cached_tokens = self._token_cache.get(username)
+            if not cached_tokens:
+                cached_tokens = {
+                    'access_token': tokens.get('access_token'),
+                    'refresh_token': tokens.get('refresh_token'),
+                    'access_token_exp': tokens.get('access_token_exp'),
+                    'refresh_token_exp': tokens.get('refresh_token_exp'),
+                    'username': username
+                }
+                self._token_cache[username] = cached_tokens
+
+            # Refresh if expired
+            if self.is_token_expired(cached_tokens.get('access_token_exp')):
                 self.log.info(f"Access token expired for user {username}, attempting refresh")
-
-                if refresh_token:
-                    new_tokens = await self.refresh_access_token(refresh_token, username)
-
-                    if new_tokens:
-                        # Update stored tokens, cookie expires when refresh token expires
-                        cookie_max_age_days = self.get_cookie_max_age_days(new_tokens.get('refresh_token_exp'))
-                        handler.set_secure_cookie(
-                            'oauth_tokens',
-                            json.dumps(new_tokens),
-                            expires_days=cookie_max_age_days,
-                            httponly=True,
-                            secure=False,
-                            samesite='Lax'
-                        )
-                        self.log.info(f"Token refreshed successfully for user {username}")
-                        return User(username=username)
-                    else:
-                        self.log.warning(f"Token refresh failed for user {username}")
-                        return None
-                else:
-                    self.log.warning(f"Token expired and no refresh token for user {username}")
+                refresh_token = cached_tokens.get('refresh_token')
+                if not refresh_token:
+                    self._token_cache.pop(username, None)
                     return None
 
-            # Access token is still valid
+                new_tokens = await self.refresh_access_token(refresh_token, username)
+                if not new_tokens:
+                    self.log.error(f"Token refresh returned None for user {username}, clearing cache")
+                    self._token_cache.pop(username, None)
+                    return None
+
+                # Update cache and cookie
+                self._token_cache[username] = new_tokens
+                cookie_max_age_days = self.get_cookie_max_age_days(new_tokens.get('refresh_token_exp'))
+                handler.set_secure_cookie(
+                    'oauth_tokens',
+                    json.dumps(new_tokens),
+                    expires_days=cookie_max_age_days,
+                    httponly=True,
+                    secure=False,
+                    samesite='Lax'
+                )
+
             return User(username=username)
 
         except Exception as e:
-            self.log.error(f"Error getting authenticated user: {e}")
+            self.log.error(f"Error in get_user: {e}")
             return None
 
     def get_handlers(self):
