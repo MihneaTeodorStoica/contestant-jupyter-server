@@ -13,6 +13,7 @@ Configuration:
     Profile is at /profile/:username
 """
 
+import asyncio
 import json
 import time
 import base64
@@ -100,7 +101,7 @@ class OAuthLoginHandler(JupyterHandler):
                 self.finish({'error': result['error']})
             elif result:
                 # Store in memory cache
-                identity_provider._token_cache[result['username']] = result
+                identity_provider._token_cache = result
 
                 # Store tokens securely in encrypted cookie for persistence
                 # Cookie should expire when refresh token expires, not access token
@@ -190,18 +191,13 @@ class JudgeConfigHandler(JupyterHandler):
         if tokens_cookie:
             try:
                 tokens = json.loads(tokens_cookie.decode('utf-8'))
-                username = tokens.get('username')
 
                 # Try to get token from in-memory cache first (most up-to-date)
                 identity_provider = self.settings.get('identity_provider')
-                if identity_provider and username:
-                    cached_tokens = identity_provider._token_cache.get(username)
-                    if cached_tokens:
-                        access_token = cached_tokens.get('access_token', '')
-                    else:
-                        # Fallback to cookie if cache miss
-                        access_token = tokens.get('access_token', '')
+                if identity_provider and identity_provider._token_cache:
+                    access_token = identity_provider._token_cache.get('access_token', '')
                 else:
+                    # Fallback to cookie if cache miss
                     access_token = tokens.get('access_token', '')
 
             except Exception as e:
@@ -239,8 +235,10 @@ class OAuthIdentityProvider(IdentityProvider):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.http_client = AsyncHTTPClient()
-        # In-memory token cache: {username: {access_token, refresh_token, access_token_exp, refresh_token_exp}}
-        self._token_cache = {}
+        # In-memory token cache (single user per container)
+        self._token_cache = None
+        # Lock to prevent concurrent refresh attempts with token rotation
+        self._refresh_lock = asyncio.Lock()
 
     def decode_jwt_payload(self, token):
         """
@@ -435,42 +433,47 @@ class OAuthIdentityProvider(IdentityProvider):
                 return None
 
             # Get from cache or load from cookie
-            cached_tokens = self._token_cache.get(username)
-            if not cached_tokens:
-                cached_tokens = {
+            if not self._token_cache:
+                self._token_cache = {
                     'access_token': tokens.get('access_token'),
                     'refresh_token': tokens.get('refresh_token'),
                     'access_token_exp': tokens.get('access_token_exp'),
                     'refresh_token_exp': tokens.get('refresh_token_exp'),
                     'username': username
                 }
-                self._token_cache[username] = cached_tokens
 
-            # Refresh if expired
-            if self.is_token_expired(cached_tokens.get('access_token_exp')):
-                self.log.info(f"Access token expired for user {username}, attempting refresh")
-                refresh_token = cached_tokens.get('refresh_token')
-                if not refresh_token:
-                    self._token_cache.pop(username, None)
-                    return None
+            # Refresh if expired (using lock to prevent concurrent refresh with token rotation)
+            if self.is_token_expired(self._token_cache.get('access_token_exp')):
+                async with self._refresh_lock:
+                    # Double-check token expiration inside lock - another request may have already refreshed
+                    if self._token_cache and not self.is_token_expired(self._token_cache.get('access_token_exp')):
+                        # Token was refreshed by another request while we waited for lock
+                        self.log.info(f"Token already refreshed for user {username} by concurrent request")
+                        return User(username=username)
 
-                new_tokens = await self.refresh_access_token(refresh_token, username)
-                if not new_tokens:
-                    self.log.error(f"Token refresh returned None for user {username}, clearing cache")
-                    self._token_cache.pop(username, None)
-                    return None
+                    self.log.info(f"Access token expired for user {username}, attempting refresh")
+                    refresh_token = self._token_cache.get('refresh_token') if self._token_cache else None
+                    if not refresh_token:
+                        self._token_cache = None
+                        return None
 
-                # Update cache and cookie
-                self._token_cache[username] = new_tokens
-                cookie_max_age_days = self.get_cookie_max_age_days(new_tokens.get('refresh_token_exp'))
-                handler.set_secure_cookie(
-                    'oauth_tokens',
-                    json.dumps(new_tokens),
-                    expires_days=cookie_max_age_days,
-                    httponly=True,
-                    secure=False,
-                    samesite='Lax'
-                )
+                    new_tokens = await self.refresh_access_token(refresh_token, username)
+                    if not new_tokens:
+                        self.log.error(f"Token refresh returned None for user {username}, clearing cache")
+                        self._token_cache = None
+                        return None
+
+                    # Update cache and cookie
+                    self._token_cache = new_tokens
+                    cookie_max_age_days = self.get_cookie_max_age_days(new_tokens.get('refresh_token_exp'))
+                    handler.set_secure_cookie(
+                        'oauth_tokens',
+                        json.dumps(new_tokens),
+                        expires_days=cookie_max_age_days,
+                        httponly=True,
+                        secure=False,
+                        samesite='Lax'
+                    )
 
             return User(username=username)
 
