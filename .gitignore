@@ -43,6 +43,6 @@ docker-compose.override.yml
 .DS_Store
 Thumbs.db
 
-.env
+**/.env
 secrets/*
 
