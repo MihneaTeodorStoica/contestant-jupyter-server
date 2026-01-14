@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM continuumio/miniconda3:24.1.2-0
 
 WORKDIR /app
 
