@@ -1,4 +1,6 @@
-
+Pandas==2.2.2
+scikit-learn==1.6.1
+numpy==2.0.2
 
 # ------------------------ Needed for Proxy ------------------------ 
 tornado==6.4.1

@@ -1,1 +1,3 @@
-aiosignal==1.4.0
+Pandas==2.2.2
+scikit-learn==1.6.1
+numpy==2.0.2
