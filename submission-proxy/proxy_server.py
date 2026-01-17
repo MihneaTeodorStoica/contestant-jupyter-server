@@ -177,13 +177,26 @@ class GenericProxyHandler(ProxyHandler):
             return file_path
         except Exception as e:
             logger.warning(f"Failed to download {filename} for task {task_id}: {str(e)}")
-
-            # Use fallback no-op script if this is a pre_judging_script
-            if filename == 'pre_judging_script' and os.path.exists(self._no_op_script_path):
-                logger.info(f"Using fallback no-op script for task {task_id}")
-                return self._no_op_script_path
-
             return None
+
+    def _copy_data_file_to_dir(self, file_path, dest_dir, filename):
+        """Copy a data file to the destination directory if it exists.
+
+        Args:
+            file_path: Path to the source file (or None if not available)
+            dest_dir: Destination directory
+            filename: Name for the file in the destination directory
+
+        Returns:
+            True if file was copied, False if file_path was None
+        """
+        if not file_path:
+            return False
+        import shutil
+        dest_path = os.path.join(dest_dir, filename)
+        shutil.copy(file_path, dest_path)
+        logger.info(f"Copied {filename} to preprocessing directory")
+        return True
 
     def _inject_script_output(self, body, script_output):
         """Inject prejudging script output into JSON response if possible
@@ -358,13 +371,18 @@ class GenericProxyHandler(ProxyHandler):
             task_id = match.group(1)
             pre_judging_script_path = self._get_cached_file(task_id, 'pre_judging_script')
             test_data_path = self._get_cached_file(task_id, 'test_data')
+            train_data_path = self._get_cached_file(task_id, 'train_data')
 
-            # If no pre-judging script, build multipart and return
+            # If no pre-judging script, use fallback no-op script
             if not pre_judging_script_path:
-                logger.info(f"No pre-judging script for task {task_id}")
-                content_type = 'multipart/form-data; boundary=ProxyBoundary'
-                body = self._rebuild_multipart_body(self.request.files, self.request.body_arguments)
-                return body, content_type, script_output, True
+                if os.path.exists(self._no_op_script_path):
+                    logger.info(f"Using fallback no-op script for task {task_id}")
+                    pre_judging_script_path = self._no_op_script_path
+                else:
+                    logger.info(f"No pre-judging script for task {task_id}")
+                    content_type = 'multipart/form-data; boundary=ProxyBoundary'
+                    body = self._rebuild_multipart_body(self.request.files, self.request.body_arguments)
+                    return body, content_type, script_output, True
 
             # Get the contestant output file
             contestant_output = self.request.files['output'][0]['body']
@@ -378,12 +396,9 @@ class GenericProxyHandler(ProxyHandler):
             with open(contestant_output_path, 'wb') as f:
                 f.write(contestant_output)
 
-            # Copy test_data to temp directory if available
-            if test_data_path:
-                import shutil
-                test_data_dest = os.path.join(temp_dir, 'test_data')
-                shutil.copy(test_data_path, test_data_dest)
-                logger.info("Copied test_data to preprocessing directory")
+            # Copy data files to temp directory if available
+            self._copy_data_file_to_dir(test_data_path, temp_dir, 'test_data')
+            self._copy_data_file_to_dir(train_data_path, temp_dir, 'train_data')
 
             # Run the preprocessing script
             logger.info(f"Executing pre-judging script for task {task_id}")
