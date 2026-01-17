@@ -14,7 +14,7 @@ publish-notebook:
   when: manual
     
 
-publish-judge-proxy:
+publish-submission-proxy:
   image: docker:latest
   variables:
     TAG_LATEST: $CI_REGISTRY_IMAGE/$CI_COMMIT_REF_NAME-judge-proxy:latest
