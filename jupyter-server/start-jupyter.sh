@@ -1,7 +1,11 @@
 #!/bin/bash
 set -e
 
+# Accept base URL as first argument (default to empty string)
+BASE_URL="${1:-}"
+
 echo "Starting Jupyter Server with Network Isolation..."
+echo "Base URL: ${BASE_URL}"
 
 # Apply network isolation (runs as root)
 /usr/local/bin/network-isolation.sh
@@ -24,5 +28,5 @@ exec runuser -u "${NB_USER}" -- jupyter lab \
     --ServerApp.token='' \
     --ServerApp.password='' \
     --ServerApp.allow_origin='*' \
-    --ServerApp.base_url='' \
+    --ServerApp.base_url="${BASE_URL}" \
     --ServerApp.disable_check_xsrf=False

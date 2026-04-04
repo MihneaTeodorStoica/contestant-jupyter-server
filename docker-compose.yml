@@ -10,6 +10,14 @@ services:
       - nitronet
     cap_add:
       - NET_ADMIN
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
   submission-proxy:
     build:
       context: ./submission-proxy
@@ -22,6 +30,14 @@ services:
       - session_whitelist_bypass_key
     networks:
       - nitronet
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
 networks:
   nitronet:
     name: nitro_net

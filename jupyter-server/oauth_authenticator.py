@@ -66,6 +66,23 @@ class OAuthLoginHandler(JupyterHandler):
                     continue
 
         if login_html:
+            # Inject CONTESTANT_USERNAME into the template if available
+            contestant_username = os.environ.get('CONTESTANT_USERNAME', '')
+            if contestant_username:
+                # Replace the username input field to be pre-filled and readonly
+                login_html = login_html.replace(
+                    'id="username"',
+                    f'id="username" value="{contestant_username}" readonly'
+                )
+                # Also update the autofocus to password field instead
+                login_html = login_html.replace(
+                    'autofocus',
+                    ''
+                ).replace(
+                    'id="password"',
+                    'id="password" autofocus'
+                )
+            login_html = login_html.replace('__BASE_URL__', self.base_url)
             self.write(login_html)
         else:
             self.log.error(f"Login template not found. Tried: {', '.join(possible_paths)}")
@@ -74,12 +91,21 @@ class OAuthLoginHandler(JupyterHandler):
 
     async def post(self):
         """Process login credentials and authenticate with OAuth service"""
+        import os
+
         username = self.get_argument('username', '')
         password = self.get_argument('password', '')
 
         if not username or not password:
             self.set_status(400)
             self.finish({'error': 'Username and password are required'})
+            return
+
+        # Check if username matches CONTESTANT_USERNAME environment variable
+        contestant_username = os.environ.get('CONTESTANT_USERNAME')
+        if contestant_username and username != contestant_username:
+            self.set_status(404)
+            self.finish({'error': 'You may only use your own username'})
             return
 
         identity_provider = self.settings.get('identity_provider')
@@ -117,7 +143,7 @@ class OAuthLoginHandler(JupyterHandler):
                 )
 
                 # Redirect to the next page or home
-                next_url = self.get_argument('next', '/')
+                next_url = self.get_argument('next', self.base_url)
                 self.redirect(next_url)
             else:
                 self.set_status(401)
@@ -154,7 +180,7 @@ class OAuthLogoutHandler(JupyterHandler):
         self.clear_cookie('oauth_tokens')
 
         # Redirect to login page
-        self.redirect('/login')
+        self.redirect(self.base_url + 'login')
 
 
 class JudgeConfigHandler(JupyterHandler):

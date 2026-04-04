@@ -102,6 +102,22 @@
             cursor: text;
         }
 
+        .form-group input:read-only {
+            background-color: #f7fafc;
+            color: #718096;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+
+        .form-group input:read-only:hover {
+            border-color: #e2e8f0;
+        }
+
+        .form-group input:read-only:focus {
+            border-color: #e2e8f0;
+            box-shadow: none;
+        }
+
         .error-message {
             background: #fee2e2;
             color: #991b1b;
@@ -204,7 +220,7 @@
 
         <div id="error-message" class="error-message"></div>
 
-        <form id="login-form" method="post" action="/login">
+        <form id="login-form" method="post">
             <div class="form-group">
                 <label for="username">Username</label>
                 <input
@@ -235,6 +251,7 @@
     </div>
 
     <script>
+        const BASE_URL = '__BASE_URL__';
         const form = document.getElementById('login-form');
         const submitBtn = document.getElementById('submit-btn');
         const errorMessage = document.getElementById('error-message');
@@ -266,7 +283,7 @@
             const formData = new FormData(form);
 
             try {
-                const response = await fetch('/login', {
+                const response = await fetch(BASE_URL + 'login', {
                     method: 'POST',
                     body: new URLSearchParams(formData)
                 });
@@ -281,7 +298,7 @@
                         window.location.href = data.redirect;
                     } else {
                         // Assume success and redirect to base URL
-                        window.location.href = '/';
+                        window.location.href = BASE_URL;
                     }
                 } else {
                     // Handle error

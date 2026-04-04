@@ -46,10 +46,6 @@ COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --requirement /tmp/requirements.txt && \
   fix-permissions "${CONDA_DIR}"
 
-# Run prerun tests to validate the environment
-COPY prerun/ /tmp/prerun/
-RUN for i in /tmp/prerun/*.py; do python "$i"; done
-
 # ============================================================================
 # Stage 3: Runtime image (only installed dependencies)
 # ============================================================================
@@ -106,6 +102,17 @@ RUN chmod +x /usr/local/bin/network-isolation.sh && \
 # Container starts as root to configure iptables
 # The start-jupyter.sh script will drop to NB_UID after network setup
 USER root
+
+# Cache dirs under /opt/conda so root (build) and jovyan (runtime) both resolve the same paths
+ENV NLTK_DATA=/opt/conda/nltk_data \
+    TORCH_HOME=/opt/conda/torch \
+    HF_HOME=/opt/conda/huggingface
+
+# Run prerun scripts from /home/jovyan so relative-path downloads (glove6B/, fasttext/) land
+# where contestant code expects them
+COPY prerun/ /tmp/prerun/
+WORKDIR /home/${NB_USER}
+RUN for i in /tmp/prerun/*.py; do python "$i"; done
 
 WORKDIR /home/${NB_USER}
 
