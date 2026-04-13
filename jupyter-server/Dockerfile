@@ -88,6 +88,7 @@ RUN apt-get update && \
         iptables \
         iproute2 \
         iputils-ping \
+        unzip \
         dnsutils && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
@@ -112,7 +113,9 @@ ENV NLTK_DATA=/opt/conda/nltk_data \
 # where contestant code expects them
 COPY prerun/ /tmp/prerun/
 WORKDIR /home/${NB_USER}
-RUN for i in /tmp/prerun/*.py; do python "$i"; done
+RUN find /tmp/prerun -maxdepth 1 -name '*.py' -print0 | xargs -0 -r -n1 python && \
+    mkdir -p /home/${NB_USER}/.cache && \
+    chown -R ${NB_UID}:${NB_GID} /home/${NB_USER}/.cache
 
 WORKDIR /home/${NB_USER}
 
