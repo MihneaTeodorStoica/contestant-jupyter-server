@@ -685,7 +685,7 @@ def validate_environment():
         raise ValueError(f"Missing required environment variables: {', '.join(missing)}")
 
 
-if __name__ == "__main__":
+def main():
     # Validate environment before starting
     try:
         validate_environment()
@@ -719,3 +719,7 @@ if __name__ == "__main__":
     logger.info(f"Session bypass key loaded: {'Yes' if GenericProxyHandler._session_bypass_key else 'No'}")
 
     ioloop.IOLoop.current().start()
+
+
+if __name__ == "__main__":
+    main()
