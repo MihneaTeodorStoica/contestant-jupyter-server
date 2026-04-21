@@ -18,10 +18,6 @@ fi
 
 echo "Network isolation active. Starting Jupyter..."
 
-# Remove startup scripts from filesystem (already loaded in memory, safe to delete)
-rm -f /usr/local/bin/network-isolation.sh
-rm -f /usr/local/bin/start-jupyter.sh
-
 # Drop to non-root user and start Jupyter
 # The exec ensures Jupyter receives signals properly
 # Use runuser instead of su - to preserve environment (conda path)
