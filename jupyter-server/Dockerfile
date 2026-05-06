@@ -42,24 +42,15 @@ RUN apt-get -y update && apt-get -y upgrade && apt-get -y install \
   apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies
-COPY requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir --requirement /tmp/requirements.txt && \
+COPY requirements_system.txt /tmp/requirements_system.txt
+COPY requirements_contestant.txt /tmp/requirements_contestant.txt
+RUN pip install --no-cache-dir --timeout 600 --retries 10 --prefer-binary \
+    --requirement /tmp/requirements_system.txt \
+    --requirement /tmp/requirements_contestant.txt && \
   fix-permissions "${CONDA_DIR}"
 
 # ============================================================================
-# Stage 3: Cython-compile platform Python files to .so (obfuscation)
-# ============================================================================
-FROM python-builder AS cython-builder
-
-COPY oauth_authenticator.py /tmp/cython-src/
-
-RUN pip install --no-cache-dir cython && \
-    cd /tmp/cython-src && \
-    cythonize -i oauth_authenticator.py && \
-    rm -f *.py *.c
-
-# ============================================================================
-# Stage 4: Runtime image (only installed dependencies)
+# Stage 3: Runtime image (only installed dependencies)
 # ============================================================================
 FROM quay.io/jupyter/base-notebook:python-3.11
 
@@ -71,28 +62,22 @@ COPY --from=python-builder /opt/conda /opt/conda
 # Copy ONLY the built extension from ts-builder stage
 COPY --from=ts-builder /build-output/labextensions/submit-judge-extension /opt/conda/share/jupyter/labextensions/submit-judge-extension
 
-# Remove source maps and type declarations from extension, then fix permissions
-RUN find /opt/conda/share/jupyter/labextensions/submit-judge-extension -name "*.map" -delete && \
-    find /opt/conda/share/jupyter/labextensions/submit-judge-extension -name "*.d.ts" -delete && \
-    fix-permissions /opt/conda/share/jupyter/labextensions/submit-judge-extension
+RUN fix-permissions /opt/conda/share/jupyter/labextensions/submit-judge-extension
 
 # Verify extension is discovered by JupyterLab
 RUN jupyter labextension list
 
-# Copy Cython-compiled platform code (.so only, no Python source)
-COPY --from=cython-builder /tmp/cython-src/*.so /etc/jupyter/
-# jupyter_server_config.py uses Jupyter's magic `c` global, which Cython can't compile
+COPY oauth_authenticator.py /etc/jupyter/
 COPY jupyter_server_config.py /etc/jupyter/
 COPY templates/ /opt/conda/share/jupyter/server/templates/
 
-# Fix permissions on templates and make config world-readable
-# (jovyan needs to read jupyter_server_config.py after runuser drops privileges)
-RUN chmod 644 /etc/jupyter/jupyter_server_config.py && \
+RUN chmod 644 /etc/jupyter/oauth_authenticator.py && \
+    chmod 644 /etc/jupyter/jupyter_server_config.py && \
     chmod -R 755 /opt/conda/share/jupyter/server/templates/ && \
     find /opt/conda/share/jupyter/server/templates/ -type f -exec chmod 644 {} \;
 
 # ============================================================================
-# Stage 5: Network Isolation Setup
+# Stage 4: Network Isolation Setup
 # ============================================================================
 
 # Switch to root to install iptables and configure network isolation

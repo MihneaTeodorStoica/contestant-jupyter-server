@@ -1,0 +1,7 @@
+# Minimal contestant-facing stack: just what the sample_tasks examples need.
+# Re-add additional ML deps (torch, transformers, gymnasium, …) when real
+# tasks require them. Build time scales linearly with this list.
+
+numpy==2.3.5
+pandas==3.0.1
+scikit-learn==1.8.0

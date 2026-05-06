@@ -1,4 +1,12 @@
 services:
+  # storage_opt: { size: 100G } only works on overlay2 over XFS with the
+  # `pquota` mount option. On hosts without that combination Docker fails
+  # the build with "supported only for overlay over xfs with pquota". To
+  # enforce the 100 GB writable-layer cap, format the docker data root as
+  # XFS and remount with `pquota`, then re-add the storage_opt block under
+  # each service. Without it we rely on container-internal limits (nsjail
+  # rlimits inside the proxy sandbox) plus host monitoring.
+
   jupyter-server:
     build:
       context: ./jupyter-server
@@ -30,6 +38,13 @@ services:
       - session_whitelist_bypass_key
     networks:
       - nitronet
+    # nsjail needs SYS_ADMIN to set up its mount/user/pid/etc. namespaces.
+    # Inside the user namespace it confers no host-wide privileges.
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
     deploy:
       resources:
         reservations:
