@@ -13,6 +13,7 @@ sent), so callers pass the raw ``Cookie`` header through to each method.
 
 import json
 import logging
+from http.cookies import SimpleCookie
 from typing import List, Optional
 from urllib.parse import quote
 
@@ -126,7 +127,7 @@ class JupyterClient:
             await self._http.fetch(httpclient.HTTPRequest(
                 url=url,
                 method="DELETE",
-                headers=self._auth_headers(),
+                headers=self._auth_headers(state_changing=True),
                 validate_cert=False,
                 follow_redirects=False,
                 request_timeout=DEFAULT_API_TIMEOUT_S,
@@ -156,8 +157,29 @@ class JupyterClient:
 
     # ------------------------------------------------------------------ helpers
 
-    def _auth_headers(self) -> dict:
-        return {"Cookie": self._cookie_header} if self._cookie_header else {}
+    def _auth_headers(self, *, state_changing: bool = False) -> dict:
+        headers: dict = {}
+        if self._cookie_header:
+            headers["Cookie"] = self._cookie_header
+        # Jupyter's tornado handlers reject state-changing requests (DELETE/POST/PUT)
+        # without an _xsrf token. The browser sets _xsrf as a cookie; we echo it back
+        # as X-XSRFToken so check_xsrf_cookie() accepts the request.
+        if state_changing:
+            xsrf = self._extract_xsrf()
+            if xsrf:
+                headers["X-XSRFToken"] = xsrf
+        return headers
+
+    def _extract_xsrf(self) -> Optional[str]:
+        if not self._cookie_header:
+            return None
+        jar = SimpleCookie()
+        try:
+            jar.load(self._cookie_header)
+        except Exception:  # noqa: BLE001 — malformed cookie header shouldn't crash cleanup
+            return None
+        morsel = jar.get("_xsrf")
+        return morsel.value if morsel else None
 
 
 def from_request_headers(base_url: str, request_headers) -> Optional[JupyterClient]:
