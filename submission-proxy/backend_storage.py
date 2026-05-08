@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 
 _DOWNLOAD_CHUNK_BYTES = 1 << 16
 _BYPASS_KEY_HEADER = "X-Session-Whitelist-Bypass-Key"
+# Cloudflare's bot-rule on the demo backend rejects requests whose User-Agent
+# starts with ``Python-urllib`` (error 1010). Override with the same UA family
+# Tornado uses for the submission-forward path, which is already allowlisted.
+_USER_AGENT = "nitro-submission-proxy/1.0"
 
 
 class BackendTaskFileStore:
@@ -51,6 +55,7 @@ class BackendTaskFileStore:
         """
         url = self._build_url(org_slug, comp_slug, task_id, file_category)
         request = Request(url, method="GET")
+        request.add_header("User-Agent", _USER_AGENT)
         if auth_headers:
             for name, value in auth_headers.items():
                 request.add_header(name, value)
