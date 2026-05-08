@@ -1,7 +1,11 @@
-"""Scorer-side helper. Imported by ``pre_judging_script`` from the workdir.
+"""Scorer-side helper. Imported by ``pre_judging_script`` from the scorer
+workdir. The IPC directory (``PREDICTOR_IPC_DIR``) is a separate path that
+is bind-mounted rw into the sandbox; only the IPC files (in, in.ready,
+out, out.ready, done.signal) are exposed to contestant code, never
+``submission.csv`` or the scorer's workdir contents.
 
-Every file op uses ``O_NOFOLLOW`` and ``os.lstat`` because the contestant's
-sandboxed code shares this workdir (rw bind-mount). A symlink they plant at
+Every IPC file op still uses ``O_NOFOLLOW`` and ``os.lstat`` because the
+contestant can write symlinks inside the IPC dir. A symlink they plant at
 ``out -> /home/proxy/.aws/credentials`` would otherwise be followed by the
 host-side scorer and exfiltrate proxy secrets via submission.csv.
 """
@@ -13,25 +17,18 @@ import pathlib
 import stat
 import time
 
-WORKDIR = pathlib.Path(".")
+_ipc_dir_env = os.environ.get("PREDICTOR_IPC_DIR")
+if not _ipc_dir_env:
+    raise RuntimeError(
+        "PREDICTOR_IPC_DIR is not set; predictor must be launched via the "
+        "submission proxy (which staged the IPC directory bind-mounted into "
+        "the sandbox)"
+    )
+WORKDIR = pathlib.Path(_ipc_dir_env)
 POLL_S = 0.001
 EXCHANGE_TIMEOUT_S = 60.0
 
 logger = logging.getLogger(__name__)
-
-
-_IPC_FILES = ("in", "in.ready", "out", "out.ready")
-
-
-def _wipe_ipc() -> None:
-    for name in _IPC_FILES:
-        try:
-            os.unlink(str(WORKDIR / name))
-        except FileNotFoundError:
-            pass
-
-
-_wipe_ipc()
 
 
 def _open_write_nofollow(name: str) -> int:

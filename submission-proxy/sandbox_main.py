@@ -69,19 +69,7 @@ def _handle_request(callable_obj, raw_bytes: bytes) -> None:
     (WORKDIR / "out.ready").touch()
 
 
-_IPC_FILES = ("in", "in.ready", "out", "out.ready", "done.signal")
-
-
-def _wipe_ipc() -> None:
-    for name in _IPC_FILES:
-        try:
-            (WORKDIR / name).unlink()
-        except FileNotFoundError:
-            pass
-
-
 def main() -> None:
-    _wipe_ipc()
     raw_bytes, callable_obj = _load_contestant()
 
     while _wait_for_request():

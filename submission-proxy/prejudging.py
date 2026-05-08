@@ -165,7 +165,7 @@ class Prejudger:
         logger.info("Starting sandbox + scorer for task %s", task.task_id)
 
         paths = sandbox.SandboxPaths(
-            workdir=bundle.workdir,
+            workdir=bundle.ipc_dir,
             contestant_output=bundle.contestant_output_path,
             train_data=self._symlink_target(bundle.workdir / s.train_data_filename),
             test_data=self._symlink_target(bundle.workdir / s.test_data_filename),
@@ -207,7 +207,10 @@ class Prejudger:
                 cwd=str(bundle.workdir),
                 capture_output=True,
                 timeout=s.script_timeout_s,
-                env={"PYTHONPATH": str(bundle.workdir.resolve())},
+                env={
+                    "PYTHONPATH": str(bundle.workdir.resolve()),
+                    "PREDICTOR_IPC_DIR": str(bundle.ipc_dir.resolve()),
+                },
             )
         except subprocess.TimeoutExpired as e:
             stdout = (e.stdout or b"").decode("utf-8", errors="replace")
@@ -323,6 +326,10 @@ class _RequestBundle:
         return self.root / "workdir"
 
     @property
+    def ipc_dir(self) -> Path:
+        return self.root / "ipc"
+
+    @property
     def contestant_output_path(self) -> Path:
         return self.root / "contestant_output"
 
@@ -333,6 +340,7 @@ class _RequestBundle:
     def __enter__(self) -> "_RequestBundle":
         self._root = Path(tempfile.mkdtemp(prefix="prejudging-"))
         self.workdir.mkdir()
+        self.ipc_dir.mkdir()
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
