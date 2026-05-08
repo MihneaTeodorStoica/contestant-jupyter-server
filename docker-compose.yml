@@ -34,7 +34,6 @@ services:
       - "9000:9000"
     env_file: ./submission-proxy/.env
     secrets:
-      - s3_access_key
       - session_whitelist_bypass_key
     networks:
       - nitronet
@@ -58,7 +57,5 @@ networks:
     name: nitro_net
     external: true
 secrets:
-  s3_access_key:
-    file: ./secrets/s3_access_key
   session_whitelist_bypass_key:
     file: ./secrets/session_whitelist_bypass_key

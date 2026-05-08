@@ -10,7 +10,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Mapping, Optional
 
 import sandbox
 import vram
@@ -61,8 +61,14 @@ class TaskScriptResolver:
         self._cache = cache
         self._settings = settings
 
-    def resolve(self, task: TaskContext) -> TaskScripts:
-        scorer = self._cache.get(task, self._settings.prejudging_script_filename)
+    def resolve(
+        self,
+        task: TaskContext,
+        auth_headers: Optional[Mapping[str, str]] = None,
+    ) -> TaskScripts:
+        scorer = self._cache.get(
+            task, self._settings.prejudging_script_filename, auth_headers=auth_headers,
+        )
         return TaskScripts(scorer_path=scorer)
 
 
@@ -86,16 +92,17 @@ class Prejudger:
         contestant_output: bytes,
         task: TaskContext,
         jupyter: Optional[JupyterClient],
+        auth_headers: Optional[Mapping[str, str]] = None,
     ) -> PrejudgingResult:
         await self._reset_jupyter_state(jupyter)
 
-        scripts = self._resolver.resolve(task)
+        scripts = self._resolver.resolve(task, auth_headers=auth_headers)
         if scripts.scorer_path is None:
             logger.info("No scorer for task %s; passing submission through", task.task_id)
             return PrejudgingResult.passthrough()
 
-        test_data = self._cache.get(task, self._settings.test_data_filename)
-        train_data = self._cache.get(task, self._settings.train_data_filename)
+        test_data = self._cache.get(task, self._settings.test_data_filename, auth_headers=auth_headers)
+        train_data = self._cache.get(task, self._settings.train_data_filename, auth_headers=auth_headers)
 
         return await asyncio.get_event_loop().run_in_executor(
             None,
@@ -188,7 +195,7 @@ class Prejudger:
 
         try:
             # ``sys.executable`` is absolute so we can keep ``env`` minimal
-            # (no PATH = no S3 secrets / judge token leaking to the scorer).
+            # (no PATH = no judge token leaking to the scorer).
             #
             # PYTHONPATH must point at the workdir explicitly: the scorer is
             # symlinked from the file cache, and CPython sets sys.path[0] from
@@ -223,9 +230,12 @@ class Prejudger:
             logger.error(
                 "Scorer for task %s exited with code %d", task.task_id, completed.returncode
             )
+            combined = stdout
+            if stderr:
+                combined = f"{stdout}\n--- stderr ---\n{stderr}" if stdout else stderr
             return PrejudgingResult(
                 success=False,
-                script_output=stdout,
+                script_output=combined,
                 error_message=f"Prejudging script failed with exit code {completed.returncode}",
                 script_was_run=True,
             )

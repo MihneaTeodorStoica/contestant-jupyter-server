@@ -11,17 +11,18 @@ modules (:mod:`prejudging`, :mod:`task_files`, :mod:`jupyter_client`, …).
 
 Environment variables:
 
-- ``JUDGE_BASE_URL`` — backend judge API base URL.
-- ``ORGANIZATION_SLUG`` — organisation identifier (S3 key prefix).
-- ``COMPETITION_SLUG`` — competition identifier (S3 key prefix).
+- ``JUDGE_BASE_URL`` — backend judge API base URL; also used for fetching
+  task files (test_data, train_data, pre_judging_script).
+- ``ORGANIZATION_SLUG`` — organisation identifier.
+- ``COMPETITION_SLUG`` — competition identifier.
 - ``JUPYTER_BASE_URL`` — base URL of the contestant's Jupyter Server.
-- ``S3_URL`` / ``S3_BUCKET`` / ``S3_ACCESS_KEY_ID`` / ``S3_ACCESS_KEY_FILE``
-  / ``S3_SECRET_ACCESS_KEY`` — S3 credentials.
 - ``PROXY_PORT`` — port to listen on (default ``9000``).
 - ``PROXY_CACHE_ROOT`` — path for cached task files (default
   ``/var/cache/proxy``).
 - ``SESSION_WHITELIST_BYPASS_KEY_FILE`` /
-  ``SESSION_WHITELIST_BYPASS_KEY`` — auth header forwarded to the judge.
+  ``SESSION_WHITELIST_BYPASS_KEY`` — bypass key forwarded as the
+  ``X-Session-Whitelist-Bypass-Key`` header. Also used to elevate task-file
+  reads (test_data, pre_judging_script) during a live competition.
 """
 
 import json
@@ -35,9 +36,9 @@ from typing import Optional, Tuple
 from tornado import httpclient, ioloop, web
 
 import multipart
+from backend_storage import BackendTaskFileStore
 from jupyter_client import JupyterClient, from_request_headers
 from prejudging import Prejudger, PrejudgingResult, PrejudgingSettings, TaskScriptResolver
-from s3_storage import S3ObjectStore
 from secrets_loader import load_secret
 from task_files import TaskContext, TaskFileCache
 
@@ -143,6 +144,10 @@ class GenericProxyHandler(CorsHandler):
         except _SubmitPreparationError as e:
             self._write_json_error(400, e.message, e.script_output)
             return
+        except Exception as e:
+            logger.error("Prejudging failed unexpectedly: %s", e, exc_info=True)
+            self._write_json_error(502, f"Prejudging failed: {e}")
+            return
 
         if not prejudging_result.success:
             self._write_json_error(
@@ -217,7 +222,12 @@ class GenericProxyHandler(CorsHandler):
             task_id=task_id,
         )
 
-        result = await AppState.prejudger.run(output_content, task, jupyter)
+        result = await AppState.prejudger.run(
+            output_content,
+            task,
+            jupyter,
+            auth_headers=self._build_backend_auth_headers(),
+        )
 
         if result.success and result.submission_bytes is not None:
             files["output"] = [{
@@ -279,6 +289,18 @@ class GenericProxyHandler(CorsHandler):
         if self.request.query:
             url = f"{url}?{self.request.query}"
         return url
+
+    def _build_backend_auth_headers(self) -> dict:
+        """Auth headers to attach to outbound backend calls made during prejudging.
+
+        Forwards just the contestant's identity-bearing headers; the bypass
+        key is added by ``BackendTaskFileStore`` itself.
+        """
+        headers: dict = {}
+        for name, value in self.request.headers.get_all():
+            if name.lower() in ("authorization", "cookie"):
+                headers[name] = value
+        return headers
 
     def _build_forwarding_headers(self, content_type: Optional[str]) -> dict:
         headers = {}
@@ -408,9 +430,6 @@ REQUIRED_ENV_VARS = (
     "ORGANIZATION_SLUG",
     "COMPETITION_SLUG",
     "JUPYTER_BASE_URL",
-    "S3_URL",
-    "S3_BUCKET",
-    "S3_ACCESS_KEY_ID",
 )
 
 
@@ -434,9 +453,16 @@ def make_app() -> web.Application:
 def _build_app_state() -> AppState:
     cache_root = Path(os.environ.get("PROXY_CACHE_ROOT", str(DEFAULT_CACHE_ROOT)))
     bypass_cache = os.environ.get("PROXY_DISABLE_CACHE", "").lower() in ("1", "true", "yes")
+    AppState.session_bypass_key = load_secret(
+        "SESSION_WHITELIST_BYPASS_KEY_FILE", "SESSION_WHITELIST_BYPASS_KEY"
+    )
+    store = BackendTaskFileStore(
+        judge_base_url=os.environ.get("JUDGE_BASE_URL", ""),
+        bypass_key=AppState.session_bypass_key,
+    )
     AppState.cache = TaskFileCache(
         root=cache_root,
-        store=S3ObjectStore(),
+        store=store,
         bypass_cache=bypass_cache,
     )
     settings = PrejudgingSettings()
@@ -445,9 +471,6 @@ def _build_app_state() -> AppState:
         resolver=TaskScriptResolver(cache=AppState.cache, settings=settings),
         predictor_helper_path=PREDICTOR_HELPER_PATH,
         settings=settings,
-    )
-    AppState.session_bypass_key = load_secret(
-        "SESSION_WHITELIST_BYPASS_KEY_FILE", "SESSION_WHITELIST_BYPASS_KEY"
     )
     return AppState
 
