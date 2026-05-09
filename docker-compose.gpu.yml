@@ -1,0 +1,21 @@
+# Overlay that grants both containers access to all NVIDIA GPUs on the host.
+# Use with: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up
+# Requires the NVIDIA Container Toolkit on the host.
+services:
+  jupyter-server:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  submission-proxy:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
