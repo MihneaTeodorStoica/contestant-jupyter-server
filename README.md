@@ -67,8 +67,7 @@ them into the real filenames:
 # Jupyter env (defaults are fine as-is):
 cp jupyter-server/.env.example jupyter-server/.env
 
-# Proxy env — pick ONE, depending on your judge backend:
-cp submission-proxy/.env.local  submission-proxy/.env   # local backend
+# Proxy env:
 cp submission-proxy/.env.remote submission-proxy/.env   # hosted demo
 
 # Contestant Python packages (minimal starter, build is fast):
