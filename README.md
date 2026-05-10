@@ -29,11 +29,6 @@ You need three things installed:
    — only needed if you want notebooks to use a GPU. Skip this if you only
    have a CPU; see [Disabling GPU](#3-enabling-or-disabling-gpu) below.
 
-You also need a running **judge backend** the proxy can talk to. Either:
-
-- run the judge backend locally (default at `http://backend:8080`), **or**
-- point at the hosted demo backend at `https://demo.nitro-ai.org/api`.
-
 ---
 
 ## 2. One-time setup
