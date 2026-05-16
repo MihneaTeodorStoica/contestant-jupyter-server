@@ -7,25 +7,32 @@ authenticated as the contestant (auth headers passed through) plus the
 session-whitelist bypass key, which the backend treats as a
 privilege-escalation key for ``test_data`` and ``pre_judging_script`` while
 the competition is live.
+
+Downloads run on Tornado's ``AsyncHTTPClient`` so that asyncio cancellation
+propagates to the underlying socket: when a submission is cancelled, the
+in-flight fetch is aborted instead of leaking a worker thread that keeps
+downloading until the body is fully read.
 """
 
+import asyncio
 import logging
 import os
 import tempfile
 from pathlib import Path
 from typing import Mapping, Optional
-from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
+
+from tornado import httpclient
 
 logger = logging.getLogger(__name__)
 
-_DOWNLOAD_CHUNK_BYTES = 1 << 16
 _BYPASS_KEY_HEADER = "X-Session-Whitelist-Bypass-Key"
 # Cloudflare's bot-rule on the demo backend rejects requests whose User-Agent
 # starts with ``Python-urllib`` (error 1010). Override with the same UA family
 # Tornado uses for the submission-forward path, which is already allowlisted.
 _USER_AGENT = "nitro-submission-proxy/1.0"
+_REQUEST_TIMEOUT_S = 120.0
+_CONNECT_TIMEOUT_S = 20.0
 
 
 class BackendTaskFileStore:
@@ -35,7 +42,7 @@ class BackendTaskFileStore:
         self._base_url = judge_base_url.rstrip("/")
         self._bypass_key = bypass_key
 
-    def download_to(
+    async def download_to(
         self,
         org_slug: str,
         comp_slug: str,
@@ -47,56 +54,75 @@ class BackendTaskFileStore:
         """Download the file with ``file_category`` to ``destination`` atomically.
 
         Writes to a sibling temp file and renames on success so a partial
-        download never leaves a half-written file at ``destination``.
+        download never leaves a half-written file at ``destination``. The
+        temp file is unlinked on cancellation or error.
 
         Raises:
             FileNotFoundError: backend returned 404 (no such file/category).
+            asyncio.CancelledError: the caller's task was cancelled.
             Exception: any other HTTP/transport error.
         """
         url = self._build_url(org_slug, comp_slug, task_id, file_category)
-        request = Request(url, method="GET")
-        request.add_header("User-Agent", _USER_AGENT)
+        headers: dict = {"User-Agent": _USER_AGENT}
         if auth_headers:
             for name, value in auth_headers.items():
-                request.add_header(name, value)
+                headers[name] = value
         if self._bypass_key:
-            request.add_header(_BYPASS_KEY_HEADER, self._bypass_key)
+            headers[_BYPASS_KEY_HEADER] = self._bypass_key
 
         destination.parent.mkdir(parents=True, exist_ok=True)
-        tmp = Path(tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)[1])
+        tmp_fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{destination.name}.", dir=destination.parent,
+        )
+        tmp = Path(tmp_name)
 
         bytes_written = 0
-        content_type = ""
-        status = -1
+        success = False
         try:
-            with urlopen(request) as response:
-                status = response.status
-                content_type = response.headers.get("Content-Type", "")
-                with open(tmp, "wb") as fh:
-                    while True:
-                        chunk = response.read(_DOWNLOAD_CHUNK_BYTES)
-                        if not chunk:
-                            break
-                        fh.write(chunk)
-                        bytes_written += len(chunk)
-        except HTTPError as exc:
-            tmp.unlink(missing_ok=True)
-            if exc.code == 404:
-                raise FileNotFoundError(f"Task file not found: {url}") from exc
-            raise Exception(f"Failed to download {url}: HTTP {exc.code} {exc.reason}") from exc
-        except URLError as exc:
-            tmp.unlink(missing_ok=True)
-            raise Exception(f"Failed to download {url}: {exc.reason}") from exc
-        except Exception:
-            tmp.unlink(missing_ok=True)
-            raise
+            with os.fdopen(tmp_fd, "wb") as fh:
+                def on_chunk(chunk: bytes) -> None:
+                    nonlocal bytes_written
+                    fh.write(chunk)
+                    bytes_written += len(chunk)
 
-        os.replace(tmp, destination)
-        logger.info(
-            "Downloaded %s/%s/%s/%s -> %s (status=%d, content-type=%r, %d bytes)",
-            org_slug, comp_slug, task_id, file_category, destination,
-            status, content_type, bytes_written,
-        )
+                try:
+                    response = await httpclient.AsyncHTTPClient().fetch(
+                        httpclient.HTTPRequest(
+                            url=url,
+                            method="GET",
+                            headers=headers,
+                            validate_cert=False,
+                            follow_redirects=True,
+                            request_timeout=_REQUEST_TIMEOUT_S,
+                            connect_timeout=_CONNECT_TIMEOUT_S,
+                            streaming_callback=on_chunk,
+                        )
+                    )
+                except httpclient.HTTPError as exc:
+                    if exc.code == 404:
+                        raise FileNotFoundError(f"Task file not found: {url}") from exc
+                    msg = exc.message or "HTTP error"
+                    raise Exception(
+                        f"Failed to download {url}: HTTP {exc.code} {msg}"
+                    ) from exc
+
+            os.replace(tmp, destination)
+            success = True
+            content_type = response.headers.get("Content-Type", "")
+            logger.info(
+                "Downloaded %s/%s/%s/%s -> %s (status=%d, content-type=%r, %d bytes)",
+                org_slug, comp_slug, task_id, file_category, destination,
+                response.code, content_type, bytes_written,
+            )
+        except asyncio.CancelledError:
+            logger.info(
+                "Download cancelled mid-flight: %s/%s/%s/%s (%d bytes written)",
+                org_slug, comp_slug, task_id, file_category, bytes_written,
+            )
+            raise
+        finally:
+            if not success:
+                tmp.unlink(missing_ok=True)
 
     def _build_url(self, org_slug: str, comp_slug: str, task_id: str, file_category: str) -> str:
         path = (

@@ -61,12 +61,12 @@ class TaskScriptResolver:
         self._cache = cache
         self._settings = settings
 
-    def resolve(
+    async def resolve(
         self,
         task: TaskContext,
         auth_headers: Optional[Mapping[str, str]] = None,
     ) -> TaskScripts:
-        scorer = self._cache.get(
+        scorer = await self._cache.get(
             task, self._settings.prejudging_script_filename, auth_headers=auth_headers,
         )
         return TaskScripts(scorer_path=scorer)
@@ -93,18 +93,37 @@ class Prejudger:
         task: TaskContext,
         jupyter: Optional[JupyterClient],
         auth_headers: Optional[Mapping[str, str]] = None,
+        live_popens: Optional[list[subprocess.Popen]] = None,
     ) -> PrejudgingResult:
+        """Run prejudging.
+
+        ``live_popens`` is an external list onto which the sandbox and scorer
+        Popen handles are appended as they start. The proxy's cancellation
+        path SIGKILLs every entry to unblock the executor thread; pass
+        ``None`` if cancellation isn't needed.
+        """
         await self._reset_jupyter_state(jupyter)
 
-        scripts = self._resolver.resolve(task, auth_headers=auth_headers)
+        # Downloads run on Tornado's AsyncHTTPClient so cancellation
+        # propagates to the socket — no thread-pool exhaustion when a
+        # contestant cancels and re-submits repeatedly.
+        scripts = await self._resolver.resolve(task, auth_headers=auth_headers)
         if scripts.scorer_path is None:
             logger.info("No scorer for task %s; passing submission through", task.task_id)
             return PrejudgingResult.passthrough()
 
-        test_data = self._cache.get(task, self._settings.test_data_filename, auth_headers=auth_headers)
-        train_data = self._cache.get(task, self._settings.train_data_filename, auth_headers=auth_headers)
+        test_data = await self._cache.get(
+            task, self._settings.test_data_filename, auth_headers=auth_headers,
+        )
+        train_data = await self._cache.get(
+            task, self._settings.train_data_filename, auth_headers=auth_headers,
+        )
 
-        return await asyncio.get_event_loop().run_in_executor(
+        # The scorer subprocess is genuinely blocking, but its cancellation
+        # path SIGKILLs the Popen via ``live_popens`` so the executor thread
+        # is released promptly and does not leak.
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
             None,
             self._run_sandboxed_sync,
             contestant_output,
@@ -112,6 +131,7 @@ class Prejudger:
             test_data,
             train_data,
             task,
+            live_popens,
         )
 
     async def _reset_jupyter_state(self, jupyter: Optional[JupyterClient]) -> None:
@@ -134,10 +154,11 @@ class Prejudger:
         test_data: Optional[Path],
         train_data: Optional[Path],
         task: TaskContext,
+        live_popens: Optional[list[subprocess.Popen]],
     ) -> PrejudgingResult:
         with _RequestBundle() as bundle:
             self._stage_inputs(bundle, contestant_output, scorer_path, test_data, train_data)
-            return self._execute(bundle, task)
+            return self._execute(bundle, task, live_popens)
 
     def _stage_inputs(
         self,
@@ -160,7 +181,12 @@ class Prejudger:
             if source is not None:
                 os.symlink(source, bundle.workdir / name)
 
-    def _execute(self, bundle: "_RequestBundle", task: TaskContext) -> PrejudgingResult:
+    def _execute(
+        self,
+        bundle: "_RequestBundle",
+        task: TaskContext,
+        live_popens: Optional[list[subprocess.Popen]],
+    ) -> PrejudgingResult:
         s = self._settings
         logger.info("Starting sandbox + scorer for task %s", task.task_id)
 
@@ -185,36 +211,60 @@ class Prejudger:
                 script_was_run=False,
             )
 
+        if live_popens is not None:
+            live_popens.append(sandbox_proc)
+
         try:
-            return self._run_scorer(bundle, task)
+            return self._run_scorer(bundle, task, live_popens)
         finally:
             self._reap_sandbox(sandbox_proc)
 
-    def _run_scorer(self, bundle: "_RequestBundle", task: TaskContext) -> PrejudgingResult:
+    def _run_scorer(
+        self,
+        bundle: "_RequestBundle",
+        task: TaskContext,
+        live_popens: Optional[list[subprocess.Popen]],
+    ) -> PrejudgingResult:
         s = self._settings
 
+        # ``sys.executable`` is absolute so we can keep ``env`` minimal
+        # (no PATH = no judge token leaking to the scorer).
+        #
+        # PYTHONPATH must point at the workdir explicitly: the scorer is
+        # symlinked from the file cache, and CPython sets sys.path[0] from
+        # realpath(argv[0]) — that resolves to the cache, not the workdir,
+        # so the workdir-symlinked predictor.py would be unimportable
+        # without this.
+        #
+        # Use Popen + communicate instead of subprocess.run so we can register
+        # the live handle for external cancellation (proxy SIGKILLs it to
+        # unblock this executor thread when the contestant clicks Cancel).
+        # ``start_new_session=True`` puts the scorer in its own process group so
+        # the proxy's cancel path (``os.killpg(os.getpgid(pid), SIGKILL)``)
+        # targets only the scorer, not the proxy itself.
+        scorer_proc = subprocess.Popen(
+            [sys.executable, s.prejudging_script_filename],
+            cwd=str(bundle.workdir),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            env={
+                "PYTHONPATH": str(bundle.workdir.resolve()),
+                "PREDICTOR_IPC_DIR": str(bundle.ipc_dir.resolve()),
+            },
+            start_new_session=True,
+        )
+        if live_popens is not None:
+            live_popens.append(scorer_proc)
+
         try:
-            # ``sys.executable`` is absolute so we can keep ``env`` minimal
-            # (no PATH = no judge token leaking to the scorer).
-            #
-            # PYTHONPATH must point at the workdir explicitly: the scorer is
-            # symlinked from the file cache, and CPython sets sys.path[0] from
-            # realpath(argv[0]) — that resolves to the cache, not the workdir,
-            # so the workdir-symlinked predictor.py would be unimportable
-            # without this.
-            completed = subprocess.run(
-                [sys.executable, s.prejudging_script_filename],
-                cwd=str(bundle.workdir),
-                capture_output=True,
-                timeout=s.script_timeout_s,
-                env={
-                    "PYTHONPATH": str(bundle.workdir.resolve()),
-                    "PREDICTOR_IPC_DIR": str(bundle.ipc_dir.resolve()),
-                },
-            )
+            stdout_b, stderr_b = scorer_proc.communicate(timeout=s.script_timeout_s)
+            returncode = scorer_proc.returncode
         except subprocess.TimeoutExpired as e:
-            stdout = (e.stdout or b"").decode("utf-8", errors="replace")
-            stderr = (e.stderr or b"").decode("utf-8", errors="replace")
+            scorer_proc.kill()
+            stdout_b, stderr_b = scorer_proc.communicate()
+            stdout = (stdout_b or b"").decode("utf-8", errors="replace")
+            stderr = (stderr_b or b"").decode("utf-8", errors="replace")
             logger.warning("Scorer timed out for task %s; stderr=%r", task.task_id, stderr)
             return PrejudgingResult(
                 success=False,
@@ -223,15 +273,15 @@ class Prejudger:
                 script_was_run=True,
             )
 
-        stdout = completed.stdout.decode("utf-8", errors="replace") if completed.stdout else ""
-        stderr = completed.stderr.decode("utf-8", errors="replace") if completed.stderr else ""
+        stdout = stdout_b.decode("utf-8", errors="replace") if stdout_b else ""
+        stderr = stderr_b.decode("utf-8", errors="replace") if stderr_b else ""
 
         if stderr:
             logger.info("Scorer stderr for task %s:\n%s", task.task_id, stderr)
 
-        if completed.returncode != 0:
+        if returncode != 0:
             logger.error(
-                "Scorer for task %s exited with code %d", task.task_id, completed.returncode
+                "Scorer for task %s exited with code %d", task.task_id, returncode
             )
             combined = stdout
             if stderr:
@@ -239,7 +289,7 @@ class Prejudger:
             return PrejudgingResult(
                 success=False,
                 script_output=combined,
-                error_message=f"Prejudging script failed with exit code {completed.returncode}",
+                error_message=f"Prejudging script failed with exit code {returncode}",
                 script_was_run=True,
             )
 

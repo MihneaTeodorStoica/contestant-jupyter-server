@@ -86,6 +86,27 @@ export async function fetchTasks(
 }
 
 /**
+ * Cancel any in-flight submission on the proxy. Idempotent — returns
+ * successfully whether or not anything was running. Best-effort: the caller
+ * should swallow errors and continue.
+ */
+export async function cancelSubmission(
+  proxyUrl: string,
+  accessToken: string
+): Promise<void> {
+  const url = `${proxyUrl}/cancel-submission`;
+  console.log('[cancelSubmission] POST', url);
+  await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json'
+    },
+    credentials: 'include'
+  });
+}
+
+/**
  * Submit to proxy server (which forwards to judge API)
  * Sends file paths instead of file data - proxy fetches files from Jupyter
  */
@@ -143,6 +164,7 @@ export async function submitToJudge(
     console.log('[submitToJudge] Parsed error message:', parsed.message);
 
     const error: any = new Error(parsed.message);
+    error.status = response.status;
     error.prejudgingScriptOutput = parsed.prejudgingOutput;
     throw error;
   }

@@ -19,17 +19,24 @@ Environment variables:
 - ``PROXY_PORT`` — port to listen on (default ``9000``).
 - ``PROXY_CACHE_ROOT`` — path for cached task files (default
   ``/var/cache/proxy``).
+- ``PROXY_PREJUDGING_TIMEOUT_S`` — wall-clock timeout for a single
+  prejudging script run (default ``120``).
 - ``SESSION_WHITELIST_BYPASS_KEY_FILE`` /
   ``SESSION_WHITELIST_BYPASS_KEY`` — bypass key forwarded as the
   ``X-Session-Whitelist-Bypass-Key`` header. Also used to elevate task-file
   reads (test_data, pre_judging_script) during a live competition.
 """
 
+import asyncio
 import json
 import logging
 import os
 import re
+import signal
+import subprocess
 import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -50,7 +57,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = int(1e9)                       # 1 GB — matches submission upload limit
-MAX_SOURCE_CODE_BYTES = int(35e3)               # 100 KB cap on the contestant's source
+MAX_SOURCE_CODE_BYTES = int(100e3)              # 100 KB cap on the contestant's source
 DEFAULT_CACHE_ROOT = Path("/var/cache/proxy")
 PREDICTOR_HELPER_PATH = Path(__file__).parent / "predictor.py"
 
@@ -71,6 +78,77 @@ class AppState:
 
 
 # ============================================================================
+# In-flight submission registry (single slot — one contestant per proxy)
+# ============================================================================
+#
+# Cancel-submission and auto-cancel-on-new-submit both reduce to: SIGKILL any
+# live scorer/sandbox Popens to unblock the prejudging executor thread, then
+# cancel the wrapping asyncio task. The submit handler registers itself here
+# on entry (cancelling any prior occupant first) and deregisters on exit.
+
+
+@dataclass
+class RunningSubmission:
+    task: asyncio.Task
+    live_popens: list  # populated by Prejudger as scorer/sandbox start
+    started_at: float
+
+
+_current: Optional[RunningSubmission] = None
+_current_lock: Optional[asyncio.Lock] = None  # initialised in main() once the loop exists
+
+
+def _get_current_lock() -> asyncio.Lock:
+    global _current_lock
+    if _current_lock is None:
+        _current_lock = asyncio.Lock()
+    return _current_lock
+
+
+async def _cancel_running(rs: RunningSubmission) -> None:
+    """Tear down an in-flight submission.
+
+    SIGKILLs all tracked subprocesses (forces the executor thread's blocking
+    Popen.communicate to return immediately), cancels the wrapping task, and
+    waits for unwind. Always succeeds — failures are logged and swallowed
+    so a stuck submission can't block a new one indefinitely.
+    """
+    for proc in list(rs.live_popens):
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Failed to SIGKILL pid %s during cancel: %s", proc.pid, e)
+
+    rs.task.cancel()
+    try:
+        await asyncio.wait_for(asyncio.shield(rs.task), timeout=5.0)
+    except (asyncio.CancelledError, asyncio.TimeoutError):
+        pass
+    except Exception as e:  # noqa: BLE001 — task raised some other error while unwinding
+        logger.info("Cancelled submission unwound with exception: %s", e)
+
+
+async def _cancel_current_if_any() -> None:
+    """Cancel whatever is currently running. Called by Cancel button and by
+    new submits (auto-cancel-on-new-submit). Must be invoked under
+    ``_get_current_lock()``."""
+    global _current
+    rs = _current
+    if rs is None or rs.task.done():
+        _current = None
+        return
+    logger.info("Cancelling in-flight submission (running for %.1fs)",
+                time.monotonic() - rs.started_at)
+    await _cancel_running(rs)
+    _current = None
+
+
+# ============================================================================
 # HTTP handlers
 # ============================================================================
 
@@ -79,11 +157,26 @@ class CorsHandler(web.RequestHandler):
     """Base handler that emits permissive CORS headers and OPTIONS responses."""
 
     def set_default_headers(self) -> None:
-        self.set_header("Access-Control-Allow-Origin", "*")
-        self.set_header("Access-Control-Allow-Methods", "*")
-        self.set_header("Access-Control-Allow-Headers", "*")
-        self.set_header("Access-Control-Expose-Headers", "*")
-        self.set_header("Access-Control-Allow-Credentials", "true")
+        # Browsers reject ``Allow-Origin: *`` together with
+        # ``Allow-Credentials: true``; the extension's fetch uses
+        # ``credentials: 'include'`` so we must echo the request's Origin back
+        # (or fall back to wildcard with credentials disabled for non-browser
+        # callers that omit Origin).
+        origin = self.request.headers.get("Origin")
+        if origin:
+            self.set_header("Access-Control-Allow-Origin", origin)
+            self.set_header("Access-Control-Allow-Credentials", "true")
+            self.set_header("Vary", "Origin")
+        else:
+            self.set_header("Access-Control-Allow-Origin", "*")
+        self.set_header(
+            "Access-Control-Allow-Methods",
+            "GET, POST, PUT, DELETE, PATCH, OPTIONS",
+        )
+        self.set_header(
+            "Access-Control-Allow-Headers",
+            "Authorization, Content-Type, X-XSRFToken",
+        )
         self.set_header("Access-Control-Max-Age", "86400")
 
     async def options(self, *_args) -> None:
@@ -97,6 +190,19 @@ class HealthHandler(CorsHandler):
     def get(self) -> None:
         self.set_header("Content-Type", "application/json")
         self.write('{"status": "healthy"}')
+
+
+class CancelSubmissionHandler(CorsHandler):
+    """Tear down any in-flight submission and leave the proxy ready for the
+    next one. Idempotent — returns 200 whether or not anything was running.
+    """
+
+    async def post(self) -> None:
+        async with _get_current_lock():
+            had_running = _current is not None and not _current.task.done()
+            await _cancel_current_if_any()
+        self.set_header("Content-Type", "application/json")
+        self.write(json.dumps({"cancelled": had_running}))
 
 
 class GenericProxyHandler(CorsHandler):
@@ -132,18 +238,57 @@ class GenericProxyHandler(CorsHandler):
     async def _forward(self, path: str) -> None:
         path = path if path.startswith("/") else "/" + path
 
-        if "/submit" in path:
+        if SUBMIT_TASK_PATH_RE.search(path):
             await self._handle_submit(path)
         else:
             await self._proxy_unchanged(path, self.request.body, content_type=None)
 
     async def _handle_submit(self, path: str) -> None:
-        """Apply prejudging then forward, or return an error response on failure."""
+        """Apply prejudging then forward, or return an error response on failure.
+
+        Claims the single in-flight slot at entry — auto-cancelling any prior
+        submission so a fresh submit (from another tab, retry, etc.) gets a
+        clean proxy. A POST to ``/cancel-submission`` triggers the same
+        teardown via :func:`_cancel_current_if_any`.
+        """
+        global _current
+
+        live_popens: list = []
+        rs = RunningSubmission(
+            task=asyncio.current_task(),
+            live_popens=live_popens,
+            started_at=time.monotonic(),
+        )
+        async with _get_current_lock():
+            await _cancel_current_if_any()
+            _current = rs
+
         try:
-            new_body, prejudging_result = await self._prepare_submit(path)
+            await self._do_submit(path, live_popens)
+        except asyncio.CancelledError:
+            # Cancelled via /cancel-submission or by a newer submit. The
+            # subprocesses we owned have already been SIGKILLed and the
+            # _RequestBundle tempdir cleaned up by its context manager.
+            logger.info("Submission cancelled mid-flight")
+            try:
+                self._write_json_error(499, "Submission cancelled")
+            except Exception:
+                pass
+            return
+        finally:
+            if _current is rs:
+                _current = None
+
+    async def _do_submit(self, path: str, live_popens: list) -> None:
+        """The actual submit pipeline. Separated so :meth:`_handle_submit`
+        can wrap it with the registry/cancel machinery."""
+        try:
+            new_body, prejudging_result = await self._prepare_submit(path, live_popens)
         except _SubmitPreparationError as e:
             self._write_json_error(400, e.message, e.script_output)
             return
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.error("Prejudging failed unexpectedly: %s", e, exc_info=True)
             self._write_json_error(502, f"Prejudging failed: {e}")
@@ -164,11 +309,17 @@ class GenericProxyHandler(CorsHandler):
             inject_script_output=prejudging_result.script_output,
         )
 
-    async def _prepare_submit(self, path: str) -> Tuple[bytes, PrejudgingResult]:
+    async def _prepare_submit(
+        self,
+        path: str,
+        live_popens: list,
+    ) -> Tuple[bytes, PrejudgingResult]:
         """Run prejudging and return ``(forwarded_body, result)``.
 
         Raises :class:`_SubmitPreparationError` if the request itself is
         malformed (bad JSON, missing fields, oversized source code, …).
+        ``live_popens`` is the cancellation registry's tracking list,
+        threaded through to :meth:`Prejudger.run`.
         """
         try:
             payload = json.loads(self.request.body.decode("utf-8"))
@@ -227,6 +378,7 @@ class GenericProxyHandler(CorsHandler):
             task,
             jupyter,
             auth_headers=self._build_backend_auth_headers(),
+            live_popens=live_popens,
         )
 
         if result.success and result.submission_bytes is not None:
@@ -443,6 +595,7 @@ def make_app() -> web.Application:
     return web.Application(
         [
             (r"/health", HealthHandler),
+            (r"/cancel-submission", CancelSubmissionHandler),
             (r"/(.*)", GenericProxyHandler),
         ],
         max_body_size=MAX_BODY_BYTES,
@@ -465,7 +618,12 @@ def _build_app_state() -> AppState:
         store=store,
         bypass_cache=bypass_cache,
     )
-    settings = PrejudgingSettings()
+    settings = PrejudgingSettings(
+        script_timeout_s=int(os.environ.get(
+            "PROXY_PREJUDGING_TIMEOUT_S",
+            PrejudgingSettings.script_timeout_s,
+        )),
+    )
     AppState.prejudger = Prejudger(
         cache=AppState.cache,
         resolver=TaskScriptResolver(cache=AppState.cache, settings=settings),

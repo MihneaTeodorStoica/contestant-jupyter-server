@@ -14,7 +14,7 @@ import { LabIcon } from '@jupyterlab/ui-components';
 import { CommandToolbarButton, Dialog, showDialog } from '@jupyterlab/apputils';
 import { IFileBrowserFactory } from '@jupyterlab/filebrowser';
 
-import { fetchConfig, fetchTasks, submitToJudge } from './api';
+import { cancelSubmission, fetchConfig, fetchTasks, submitToJudge } from './api';
 import { SubmissionDialogWidget } from './dialog';
 
 // SVG string for the Nitro logo icon
@@ -184,13 +184,49 @@ const plugin: JupyterFrontEndPlugin<void> = {
               return;
             }
 
-            // Show loading dialog
+            // Loading dialog with a single Cancel button. hasClose: false
+            // disables ESC / backdrop dismissal, so the only way for the
+            // dialog's launch promise to settle is the Cancel button.
+            //
+            // We listen to that promise rather than overriding Dialog.reject:
+            // overriding meant our handler raced with the main catch (the
+            // proxy returns 499 in <10ms, faster than our handler could
+            // dismiss the loading dialog, and the success dialog got
+            // swallowed). With the promise-listener pattern, JupyterLab
+            // disposes the loading dialog itself when the button is clicked
+            // before our handler runs — by the time we open the next dialog
+            // the previous one is fully gone.
+            let cancelled = false;
+            let loadingDisposed = false;
             const loadingDialog = new Dialog({
               title: 'Submitting...',
-              body: 'Please wait while your submission is being processed.',
-              buttons: []
+              body: 'Your submission is being processed. Click Cancel to stop and reset the proxy.',
+              buttons: [Dialog.cancelButton({ label: 'Cancel submission' })],
+              hasClose: false
             });
-            loadingDialog.launch();
+
+            const disposeLoading = () => {
+              if (loadingDisposed) return;
+              loadingDisposed = true;
+              loadingDialog.dispose();
+            };
+
+            const onUserCancel = () => {
+              if (cancelled) return;
+              cancelled = true;
+              loadingDisposed = true; // JupyterLab disposes the dialog itself
+              // Fire-and-forget: the visible UX is driven by the /submit POST
+              // returning 499 from the catch below; the proxy cancel just
+              // accelerates that.
+              cancelSubmission(config.proxyUrl, config.accessToken).catch(e => {
+                console.warn('[cancelSubmission] proxy call failed (best-effort):', e);
+              });
+            };
+
+            // launch() resolves on accept-button, rejects on cancel-button /
+            // dispose. The dialog only has a cancel button, so any settlement
+            // means the user cancelled.
+            loadingDialog.launch().then(onUserCancel, onUserCancel);
 
             try {
               // Submit with file paths (proxy will fetch files from configured Jupyter URL)
@@ -204,8 +240,16 @@ const plugin: JupyterFrontEndPlugin<void> = {
                 formData.note
               );
 
-              // Close loading dialog
-              loadingDialog.dispose();
+              disposeLoading();
+
+              if (cancelled) {
+                await showDialog({
+                  title: 'Submission cancelled',
+                  body: 'The proxy was reset and is ready for your next submission.',
+                  buttons: [Dialog.okButton()]
+                });
+                return;
+              }
 
               // Build success message with optional prejudging script output
               let successMessage = `Submission successful! ${response.id ? 'ID: ' + response.id : ''}`;
@@ -219,8 +263,19 @@ const plugin: JupyterFrontEndPlugin<void> = {
                 buttons: [Dialog.okButton()]
               });
             } catch (submitErr: any) {
-              // Close loading dialog
-              loadingDialog.dispose();
+              disposeLoading();
+              // 499 = the proxy auto-cancelled this submission because a newer
+              // submit took its place (or /cancel-submission was called from
+              // elsewhere). Show the same "cancelled" dialog as the explicit
+              // Cancel-button path instead of "Submission Failed".
+              if (cancelled || submitErr?.status === 499) {
+                await showDialog({
+                  title: 'Submission cancelled',
+                  body: 'The proxy was reset and is ready for your next submission.',
+                  buttons: [Dialog.okButton()]
+                });
+                return;
+              }
               throw submitErr;
             }
           }

@@ -43,7 +43,7 @@ class TaskFileCache:
     def path_for(self, ctx: TaskContext, filename: str) -> Path:
         return self._root / ctx.task_id / filename
 
-    def get(
+    async def get(
         self,
         ctx: TaskContext,
         filename: str,
@@ -56,13 +56,12 @@ class TaskFileCache:
                 logger.debug("Cache hit: %s", final)
                 return final
             try:
-                final.chmod(0o600)
                 final.unlink()
             except OSError:
                 pass
 
         try:
-            self._store.download_to(
+            await self._store.download_to(
                 ctx.org_slug,
                 ctx.comp_slug,
                 ctx.task_id,

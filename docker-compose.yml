@@ -18,6 +18,10 @@ services:
       - nitronet
     cap_add:
       - NET_ADMIN
+    deploy:
+      resources:
+        limits:
+          memory: 8G
 
   submission-proxy:
     build:
@@ -37,6 +41,10 @@ services:
     security_opt:
       - seccomp:unconfined
       - apparmor:unconfined
+    deploy:
+      resources:
+        limits:
+          memory: 8G
 
 networks:
   nitronet:

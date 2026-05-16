@@ -30,10 +30,6 @@ class JupyterAuthError(Exception):
     """Raised when Jupyter responds with a redirect to login (auth failed)."""
 
 
-class JupyterFileTooLargeError(Exception):
-    """Raised when the requested file exceeds the configured body size limit."""
-
-
 class JupyterClient:
     """Thin wrapper around the Jupyter REST API.
 
@@ -54,10 +50,15 @@ class JupyterClient:
         """Fetch the bytes of a file from the contestant's Jupyter workspace.
 
         Raises:
+            ValueError: ``file_path`` is absolute or contains ``..``.
             JupyterAuthError: Jupyter redirected us to the login page.
-            JupyterFileTooLargeError: File exceeds the body size limit.
             Exception: Any other transport or HTTP error.
         """
+        # Jupyter normalizes ``..`` server-side, but the proxy should reject
+        # traversal attempts up-front rather than trust the downstream.
+        if file_path.startswith("/") or ".." in file_path.split("/"):
+            raise ValueError(f"Refusing to fetch unsafe path: {file_path!r}")
+
         url = f"{self._base_url}files/{quote(file_path)}"
         logger.info("Fetching file from Jupyter: %s", file_path)
         try:
@@ -78,13 +79,8 @@ class JupyterClient:
                 f"Failed to fetch '{file_path}' from Jupyter (HTTP {e.code}): {e.message}"
             ) from e
         except Exception as e:
-            msg = str(e)
-            if "Content-Length too long" in msg or "max_body_size" in msg:
-                raise JupyterFileTooLargeError(
-                    f"File '{file_path}' exceeds the configured size limit"
-                ) from e
             raise Exception(
-                f"Failed to fetch '{file_path}' from Jupyter: {msg}"
+                f"Failed to fetch '{file_path}' from Jupyter: {e}"
             ) from e
 
         logger.info("Fetched %d bytes from Jupyter (%s)", len(response.body), file_path)
