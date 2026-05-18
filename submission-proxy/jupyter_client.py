@@ -11,8 +11,10 @@ Authentication is cookie-based (the same cookie the contestant's browser
 sent), so callers pass the raw ``Cookie`` header through to each method.
 """
 
+import asyncio
 import json
 import logging
+import time
 from http.cookies import SimpleCookie
 from typing import List, Optional
 from urllib.parse import quote
@@ -150,6 +152,32 @@ class JupyterClient:
                 deleted += 1
         logger.info("Deleted %d/%d Jupyter kernel(s)", deleted, len(kernel_ids))
         return deleted
+
+    async def wait_for_kernels_empty(
+        self,
+        timeout_s: float,
+        poll_interval_s: float = 0.25,
+    ) -> bool:
+        """Poll ``GET /api/kernels`` until empty or ``timeout_s`` elapses.
+
+        DELETE returns 204 as soon as Jupyter accepts the shutdown request,
+        but the kernel process — and its CUDA context — may live for several
+        seconds afterward. Call this between ``delete_all_kernels`` and any
+        GPU-sensitive work (e.g. VRAM drain checks) so we observe an actually
+        empty kernel list before measuring.
+        """
+        deadline = time.monotonic() + timeout_s
+        while True:
+            kernel_ids = await self.list_kernel_ids()
+            if not kernel_ids:
+                return True
+            if time.monotonic() >= deadline:
+                logger.warning(
+                    "Kernel shutdown timeout: %d kernel(s) still alive after %.1fs",
+                    len(kernel_ids), timeout_s,
+                )
+                return False
+            await asyncio.sleep(poll_interval_s)
 
     # ------------------------------------------------------------------ helpers
 

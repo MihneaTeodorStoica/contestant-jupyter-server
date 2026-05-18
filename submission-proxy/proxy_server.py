@@ -32,9 +32,11 @@ import json
 import logging
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -105,15 +107,13 @@ def _get_current_lock() -> asyncio.Lock:
     return _current_lock
 
 
-async def _cancel_running(rs: RunningSubmission) -> None:
-    """Tear down an in-flight submission.
+def _sigkill_popens(popens: list, *, reason: str) -> None:
+    """SIGKILL every tracked Popen so its executor thread can return.
 
-    SIGKILLs all tracked subprocesses (forces the executor thread's blocking
-    Popen.communicate to return immediately), cancels the wrapping task, and
-    waits for unwind. Always succeeds — failures are logged and swallowed
-    so a stuck submission can't block a new one indefinitely.
+    The proxy registers scorer/sandbox handles into a per-request list as
+    they start; this helper is the single place that drains it.
     """
-    for proc in list(rs.live_popens):
+    for proc in list(popens):
         try:
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
@@ -122,8 +122,18 @@ async def _cancel_running(rs: RunningSubmission) -> None:
             except ProcessLookupError:
                 pass
         except Exception as e:  # noqa: BLE001
-            logger.warning("Failed to SIGKILL pid %s during cancel: %s", proc.pid, e)
+            logger.warning("Failed to SIGKILL pid %s during %s: %s", proc.pid, reason, e)
 
+
+async def _cancel_running(rs: RunningSubmission) -> None:
+    """Tear down an in-flight submission.
+
+    SIGKILLs all tracked subprocesses (forces the executor thread's blocking
+    Popen.communicate to return immediately), cancels the wrapping task, and
+    waits for unwind. Always succeeds — failures are logged and swallowed
+    so a stuck submission can't block a new one indefinitely.
+    """
+    _sigkill_popens(rs.live_popens, reason="cancel")
     rs.task.cancel()
     try:
         await asyncio.wait_for(asyncio.shield(rs.task), timeout=5.0)
@@ -253,6 +263,15 @@ class GenericProxyHandler(CorsHandler):
         """
         global _current
 
+        if AppState.prejudger is not None and AppState.prejudger.is_degraded():
+            self._write_json_error(
+                503,
+                "This proxy host is currently recovering from a stuck prior "
+                "submission. Please retry shortly; if the error persists, "
+                "contact an organizer.",
+            )
+            return
+
         live_popens: list = []
         rs = RunningSubmission(
             task=asyncio.current_task(),
@@ -263,8 +282,29 @@ class GenericProxyHandler(CorsHandler):
             await _cancel_current_if_any()
             _current = rs
 
+        budget = (
+            AppState.prejudger.wall_clock_budget_s
+            if AppState.prejudger is not None else 600.0
+        )
         try:
-            await self._do_submit(path, live_popens)
+            await asyncio.wait_for(self._do_submit(path, live_popens), timeout=budget)
+        except asyncio.TimeoutError:
+            # Wall-clock fired. The inner coroutine was cancelled by wait_for,
+            # but any Popen still holds an executor thread blocked in wait().
+            # SIGKILL them so the thread can unwind; the task itself is us, so
+            # we don't call _cancel_running (which would cancel the caller).
+            logger.warning(
+                "Submission exceeded proxy wall-clock budget of %.0fs", budget,
+            )
+            _sigkill_popens(live_popens, reason="wall-clock-timeout")
+            try:
+                self._write_json_error(
+                    504,
+                    f"Submission exceeded the {budget:.0f}s host budget.",
+                )
+            except Exception:
+                pass
+            return
         except asyncio.CancelledError:
             # Cancelled via /cancel-submission or by a newer submit. The
             # subprocesses we owned have already been SIGKILLed and the
@@ -603,7 +643,29 @@ def make_app() -> web.Application:
     )
 
 
+def _sweep_stale_prejudging_tempdirs() -> None:
+    """Remove ``prejudging-*`` tempdirs left over from a prior proxy run.
+
+    Each in-flight submission gets a ``tempfile.mkdtemp(prefix="prejudging-")``
+    that the request cleans up on exit. If the proxy was killed mid-flight,
+    those directories survive — on a tmpfs ``/tmp`` they cost RAM until the
+    next reboot. Only one proxy instance owns this prefix at a time, so
+    blanket-removing them on startup is safe.
+    """
+    tmp_root = Path(tempfile.gettempdir())
+    removed = 0
+    for stale in tmp_root.glob("prejudging-*"):
+        try:
+            shutil.rmtree(stale, ignore_errors=False)
+            removed += 1
+        except Exception as e:  # noqa: BLE001 — cleanup is best-effort
+            logger.warning("Could not remove stale tempdir %s: %s", stale, e)
+    if removed:
+        logger.info("Removed %d stale prejudging tempdir(s) at startup", removed)
+
+
 def _build_app_state() -> AppState:
+    _sweep_stale_prejudging_tempdirs()
     cache_root = Path(os.environ.get("PROXY_CACHE_ROOT", str(DEFAULT_CACHE_ROOT)))
     bypass_cache = os.environ.get("PROXY_DISABLE_CACHE", "").lower() in ("1", "true", "yes")
     AppState.session_bypass_key = load_secret(

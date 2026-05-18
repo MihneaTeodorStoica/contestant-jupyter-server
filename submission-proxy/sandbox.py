@@ -38,6 +38,19 @@ _RUNTIME_BINDS_RO = (
     # own PIDs (1, helpers, self) and cannot read `environ` of any of
     # them due to UID-based access control inside the user namespace.
     "/proc",
+    # Character devices needed by anything that touches a CSPRNG at import
+    # or unpickle time (cloudpickle.loads in particular uses ``secrets``
+    # which opens /dev/urandom). Without these, ``cloudpickle.loads`` of
+    # the contestant's submission raises ``RuntimeError: Unable to open
+    # /dev/urandom`` and ``sandbox_main`` silently falls back to passthrough
+    # — echoing the submission bytes for every exchange and producing an
+    # all-zero submission.csv. /dev/null + /dev/zero are bound too because
+    # plenty of library code assumes they exist and the surface area is
+    # negligible.
+    "/dev/urandom",
+    "/dev/random",
+    "/dev/null",
+    "/dev/zero",
 )
 
 
