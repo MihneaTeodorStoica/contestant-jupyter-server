@@ -427,6 +427,10 @@ class GenericProxyHandler(CorsHandler):
                 "content_type": "text/csv",
                 "body": result.submission_bytes,
             }]
+            # Log head + tail of what gets shipped to the judge so format
+            # mismatches between scorer output and judge parser are visible
+            # without spelunking into the bundle tempdir mid-run.
+            _log_submission_preview(result.submission_bytes, task.task_id)
 
         return multipart.build_body(files, arguments), result
 
@@ -574,6 +578,29 @@ class _SubmitPreparationError(Exception):
         super().__init__(message)
         self.message = message
         self.script_output = script_output
+
+
+def _log_submission_preview(body: bytes, task_id: str, head: int = 600, tail: int = 600) -> None:
+    """Log the first/last bytes of the submission.csv being shipped to the judge.
+
+    For format-mismatch debugging: lets you see the header row + the first
+    rows of each subtask and the final rows, without dumping a 2 MB file
+    into the log.
+    """
+    size = len(body)
+    if size <= head + tail:
+        logger.info(
+            "submission.csv for task %s (%d bytes total):\n%s",
+            task_id, size, body.decode("utf-8", errors="replace"),
+        )
+        return
+    head_str = body[:head].decode("utf-8", errors="replace")
+    tail_str = body[-tail:].decode("utf-8", errors="replace")
+    logger.info(
+        "submission.csv for task %s (%d bytes; head %d B + tail %d B):\n"
+        "--- head ---\n%s\n--- [omitted %d bytes] ---\n%s",
+        task_id, size, head, tail, head_str, size - head - tail, tail_str,
+    )
 
 
 def _inject_script_output(body, script_output: str) -> bytes:
