@@ -56,10 +56,19 @@ _RUNTIME_BINDS_RO = (
 
 @dataclass(frozen=True)
 class SandboxLimits:
-    # Must stay below the proxy container's memory limit (docker-compose.yml)
-    # so a runaway submission hits this rlimit and fails contained, rather
-    # than OOM-killing the whole proxy container.
-    memory_gb: int = 12
+    # Disabled: RLIMIT_AS caps *virtual* address space, which bears almost no
+    # relation to real memory use, so it was never actually enforcing the
+    # memory bound this comment used to claim. Measured on a contestant node,
+    # a cv2-based submission reserves ~15.3 GB of VA at cloudpickle.loads()
+    # while holding only ~44 MB RSS. The reservation also scales with host
+    # core count (OpenCV/BLAS size thread-local arenas per CPU), so the old
+    # 12 GB cap fit a 16-core dev box but not the 96-core contestant nodes —
+    # cv2's native module loader does not check the failed mmap and derefs it,
+    # killing the interpreter with SIGSEGV before any traceback is printed.
+    # Real memory is bounded by the proxy container's cgroup limit instead
+    # (see docker-compose.yml / contestant-compose.yml.j2).
+    #
+    # memory_gb: int = 12
     nproc: int = 64
     fsize_gb: int = 5
 
@@ -114,7 +123,10 @@ def _build_argv(paths: SandboxPaths, limits: SandboxLimits) -> list[str]:
         "--env", f"HOME={SANDBOX_ROOT}",
         "--env", "PYTHONDONTWRITEBYTECODE=1",
         "--cwd", SANDBOX_ROOT,
-        "--rlimit_as", str(limits.memory_gb * 1024),
+        # "max" (= inherit the hard limit, i.e. unlimited here) rather than
+        # omitting the flag: nsjail's own default is 4 GB, which would segfault
+        # cv2 submissions even harder than the old 12 GB. See SandboxLimits.
+        "--rlimit_as", "max",
         "--rlimit_nproc", str(limits.nproc),
         "--rlimit_fsize", str(limits.fsize_gb * 1024),
         "--rlimit_cpu", "soft",

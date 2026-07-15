@@ -45,9 +45,11 @@ services:
     deploy:
       resources:
         limits:
-          # Must exceed the sandbox rlimit_as (SandboxLimits.memory_gb in
-          # sandbox.py, currently 12G) so the sandbox self-limits before the
-          # container OOMs. Headroom covers the proxy process + file cache.
+          # The real memory bound for the proxy process + its nsjail sandbox.
+          # nsjail's RLIMIT_AS no longer bounds memory (it capped virtual
+          # address space, not RSS — see sandbox.py SandboxLimits), so this
+          # cgroup limit is the actual enforcement point. Headroom covers the
+          # proxy process + file cache.
           memory: 16G
 
 networks:
