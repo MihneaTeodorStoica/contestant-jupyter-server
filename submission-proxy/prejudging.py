@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class PrejudgingSettings:
-    script_timeout_s: int = 120
+    script_timeout_s: int = 300
     submission_size_limit_bytes: int = int(5e7)
     contestant_output_filename: str = "contestant_output"
     submission_filename: str = "submission.csv"

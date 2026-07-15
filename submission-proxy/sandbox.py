@@ -56,7 +56,10 @@ _RUNTIME_BINDS_RO = (
 
 @dataclass(frozen=True)
 class SandboxLimits:
-    memory_gb: int = 32
+    # Must stay below the proxy container's memory limit (docker-compose.yml)
+    # so a runaway submission hits this rlimit and fails contained, rather
+    # than OOM-killing the whole proxy container.
+    memory_gb: int = 12
     nproc: int = 64
     fsize_gb: int = 5
 

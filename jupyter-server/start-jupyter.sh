@@ -18,6 +18,12 @@ fi
 
 echo "Network isolation active. Starting Jupyter..."
 
+# nitro-cli in user terminals talks to the submission proxy
+export NITRO_API_BASE_URL="${PROXY_URL}"
+
+# Allow unzip to extract very large archives without tripping the zip-bomb heuristic
+export UNZIP_DISABLE_ZIPBOMB_DETECTION=TRUE
+
 # Drop to non-root user and start Jupyter
 # The exec ensures Jupyter receives signals properly
 # Use runuser instead of su - to preserve environment (conda path)

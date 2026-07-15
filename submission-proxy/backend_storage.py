@@ -18,9 +18,10 @@ import asyncio
 import logging
 import os
 import tempfile
+import time
 from pathlib import Path
 from typing import Mapping, Optional
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 
 from tornado import httpclient
 
@@ -33,6 +34,13 @@ _BYPASS_KEY_HEADER = "X-Session-Whitelist-Bypass-Key"
 _USER_AGENT = "nitro-submission-proxy/1.0"
 _REQUEST_TIMEOUT_S = 120.0
 _CONNECT_TIMEOUT_S = 20.0
+
+# DIAGNOSTIC ONLY (remove once the stale-pooled-connection theory is
+# confirmed or ruled out): last time a request to a given host *finished*
+# (success or failure), via the process-wide AsyncHTTPClient singleton. A
+# short gap before a failing request suggests it may have been handed a
+# reused keep-alive connection the origin had already closed.
+_last_request_finished_at: dict[str, float] = {}
 
 
 class BackendTaskFileStore:
@@ -76,6 +84,13 @@ class BackendTaskFileStore:
         )
         tmp = Path(tmp_name)
 
+        # DIAGNOSTIC ONLY: see module docstring on _last_request_finished_at.
+        host = urlparse(url).netloc
+        request_started_at = time.monotonic()
+        idle_gap_s = None
+        if host in _last_request_finished_at:
+            idle_gap_s = request_started_at - _last_request_finished_at[host]
+
         bytes_written = 0
         success = False
         try:
@@ -99,20 +114,31 @@ class BackendTaskFileStore:
                         )
                     )
                 except httpclient.HTTPError as exc:
+                    logger.error(
+                        "DIAG download failure: %s/%s/%s/%s host=%s idle_gap_s=%s "
+                        "elapsed_s=%.2f bytes_before_failure=%d code=%s msg=%r",
+                        org_slug, comp_slug, task_id, file_category, host,
+                        f"{idle_gap_s:.2f}" if idle_gap_s is not None else "first-request",
+                        time.monotonic() - request_started_at,
+                        bytes_written, exc.code, exc.message,
+                    )
                     if exc.code == 404:
                         raise FileNotFoundError(f"Task file not found: {url}") from exc
                     msg = exc.message or "HTTP error"
                     raise Exception(
                         f"Failed to download {url}: HTTP {exc.code} {msg}"
                     ) from exc
+                finally:
+                    _last_request_finished_at[host] = time.monotonic()
 
             os.replace(tmp, destination)
             success = True
             content_type = response.headers.get("Content-Type", "")
             logger.info(
-                "Downloaded %s/%s/%s/%s -> %s (status=%d, content-type=%r, %d bytes)",
+                "Downloaded %s/%s/%s/%s -> %s (status=%d, content-type=%r, %d bytes, idle_gap_s=%s)",
                 org_slug, comp_slug, task_id, file_category, destination,
                 response.code, content_type, bytes_written,
+                f"{idle_gap_s:.2f}" if idle_gap_s is not None else "first-request",
             )
         except asyncio.CancelledError:
             logger.info(

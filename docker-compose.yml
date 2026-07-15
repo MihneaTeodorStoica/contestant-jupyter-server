@@ -41,10 +41,14 @@ services:
     security_opt:
       - seccomp:unconfined
       - apparmor:unconfined
+    restart: unless-stopped
     deploy:
       resources:
         limits:
-          memory: 8G
+          # Must exceed the sandbox rlimit_as (SandboxLimits.memory_gb in
+          # sandbox.py, currently 12G) so the sandbox self-limits before the
+          # container OOMs. Headroom covers the proxy process + file cache.
+          memory: 16G
 
 networks:
   nitronet:

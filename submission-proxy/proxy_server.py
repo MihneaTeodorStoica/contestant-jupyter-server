@@ -63,6 +63,15 @@ MAX_SOURCE_CODE_BYTES = int(100e3)              # 100 KB cap on the contestant's
 DEFAULT_CACHE_ROOT = Path("/var/cache/proxy")
 PREDICTOR_HELPER_PATH = Path(__file__).parent / "predictor.py"
 
+# Tornado's AsyncHTTPClient defaults (20s/20s) are fine for small API calls but
+# too short for task-file downloads (test_data, train_data, ...) proxied
+# unchanged through _proxy_unchanged, where the judge backend can legitimately
+# take longer to generate/stream a large file. Mirrors the timeouts
+# backend_storage.py already uses for its own (internal, prejudging-only)
+# file-fetch path.
+_PROXY_REQUEST_TIMEOUT_S = 120.0
+_PROXY_CONNECT_TIMEOUT_S = 20.0
+
 SUBMIT_TASK_PATH_RE = re.compile(r"/task/([^/]+)/submit")
 
 
@@ -453,6 +462,8 @@ class GenericProxyHandler(CorsHandler):
                 body=body if body else None,
                 validate_cert=False,
                 allow_nonstandard_methods=True,
+                request_timeout=_PROXY_REQUEST_TIMEOUT_S,
+                connect_timeout=_PROXY_CONNECT_TIMEOUT_S,
             ))
             self._relay_response(
                 status=response.code,
@@ -694,7 +705,7 @@ def _sweep_stale_prejudging_tempdirs() -> None:
 def _build_app_state() -> AppState:
     _sweep_stale_prejudging_tempdirs()
     cache_root = Path(os.environ.get("PROXY_CACHE_ROOT", str(DEFAULT_CACHE_ROOT)))
-    bypass_cache = os.environ.get("PROXY_DISABLE_CACHE", "").lower() in ("1", "true", "yes")
+    bypass_cache = os.environ.get("PROXY_DISABLE_CACHE", "1").lower() in ("1", "true", "yes")
     AppState.session_bypass_key = load_secret(
         "SESSION_WHITELIST_BYPASS_KEY_FILE", "SESSION_WHITELIST_BYPASS_KEY"
     )

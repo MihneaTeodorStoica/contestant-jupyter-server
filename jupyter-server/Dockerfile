@@ -123,6 +123,14 @@ RUN find /tmp/prerun -maxdepth 1 -name '*.py' -print0 | xargs -0 -r -n1 python &
 
 WORKDIR /home/${NB_USER}
 
+# Disable the base image's healthcheck. It spawns a Python subprocess on a 1s
+# timeout and fails under CPU contention from contestant workloads, which is
+# indistinguishable from "Jupyter is broken" from inside the cgroup. Traefik
+# probes routability from outside the contestant cgroup via loadbalancer
+# healthcheck labels in the deploy compose, which is immune to in-container
+# starvation.
+HEALTHCHECK NONE
+
 # Override the base image's ENTRYPOINT to run our script directly as root
 ENTRYPOINT ["/usr/local/bin/start-jupyter.sh"]
 
