@@ -1,0 +1,243 @@
+name: Publish 1.0.0
+
+on:
+  push:
+    tags: [v1.0.0]
+
+permissions:
+  contents: read
+
+env:
+  VERSION: 1.0.0
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.15"
+      - run: uv lock --check
+      - run: uv build
+      - run: uvx twine check dist/*
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+
+  images:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: notebook
+            image: ghcr.io/mihneateodorstoica/nitro-contestant-notebook
+            dockerfile: jupyter-server/Dockerfile
+          - kind: proxy
+            image: ghcr.io/mihneateodorstoica/nitro-submission-proxy
+            dockerfile: submission-proxy/Dockerfile
+    steps:
+      - uses: actions/checkout@v5
+      - name: Free runner space for CUDA wheels
+        run: sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Select an idempotent candidate
+        id: candidate
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          exact="$IMAGE:$VERSION"
+          candidate="$IMAGE:candidate-$GITHUB_SHA"
+          if docker pull "$exact" >/dev/null 2>&1; then
+            ref="$exact"
+          elif docker pull "$candidate" >/dev/null 2>&1; then
+            ref="$candidate"
+          else
+            ref="$candidate"
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        if: steps.candidate.outputs.build == 'true'
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          load: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.candidate.outputs.ref }}
+          build-args: VCS_REF=${{ github.sha }}
+      - name: Verify OCI identity
+        env:
+          REF: ${{ steps.candidate.outputs.ref }}
+        run: |
+          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' "$REF")" = \
+            "https://github.com/MihneaTeodorStoica/contestant-jupyter-server"
+          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$REF")" = "$VERSION"
+          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$REF")" = "$GITHUB_SHA"
+      - name: Runtime imports and dependency consistency
+        env:
+          REF: ${{ steps.candidate.outputs.ref }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          command=imports
+          if test "$KIND" = notebook; then command=notebook-imports; fi
+          docker run --rm --entrypoint python -v "$PWD/tests:/tests:ro" \
+            "$REF" /tests/runtime_smoke.py "$command"
+          docker run --rm --entrypoint python "$REF" -m pip check
+      - name: Notebook extension discovery
+        if: matrix.kind == 'notebook'
+        env:
+          REF: ${{ steps.candidate.outputs.ref }}
+        run: |
+          docker run --rm --entrypoint bash "$REF" -lc '
+            jupyter labextension list 2>&1 | sed -r "s/\x1B\[[0-9;]*[mK]//g" | tee /tmp/labextensions
+            grep -E "jupyterlab-nitro-ai-judge v1\.6\.2 +enabled +OK" /tmp/labextensions
+            ! grep -q submit-judge-extension /tmp/labextensions
+            jupyter server extension list 2>&1 | sed -r "s/\x1B\[[0-9;]*[mK]//g" | grep -E "jupyterlab_nitro_ai_judge 1\.6\.2 +OK"
+          '
+      - name: Proxy nsjail predictor
+        if: matrix.kind == 'proxy'
+        env:
+          REF: ${{ steps.candidate.outputs.ref }}
+        run: |
+          docker run --rm --cap-add SYS_ADMIN \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --entrypoint python -v "$PWD/tests:/tests:ro" \
+            "$REF" /tests/runtime_smoke.py nsjail
+      - name: Push tested candidate and record manifest
+        env:
+          REF: ${{ steps.candidate.outputs.ref }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          if test "${{ steps.candidate.outputs.build }}" = true; then
+            docker push "$REF"
+          fi
+          docker buildx imagetools inspect "$REF" --format '{{.Manifest.Digest}}' > "/tmp/$KIND.digest"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.kind }}-digest
+          path: /tmp/${{ matrix.kind }}.digest
+          if-no-files-found: error
+
+  verify-and-publish:
+    needs: images
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      NOTEBOOK: ghcr.io/mihneateodorstoica/nitro-contestant-notebook
+      PROXY: ghcr.io/mihneateodorstoica/nitro-submission-proxy
+    steps:
+      - uses: actions/checkout@v5
+      - name: Free runner space for both runtime images
+        run: sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: '*-digest'
+          path: /tmp/digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull exact tested manifests
+        run: |
+          echo "NOTEBOOK_DIGEST=$(cat /tmp/digests/notebook.digest)" >> "$GITHUB_ENV"
+          echo "PROXY_DIGEST=$(cat /tmp/digests/proxy.digest)" >> "$GITHUB_ENV"
+      - run: docker pull "$NOTEBOOK@$NOTEBOOK_DIGEST" && docker pull "$PROXY@$PROXY_DIGEST"
+      - name: Cross-image cloudpickle round trip
+        run: |
+          exchange=$(mktemp -d)
+          chmod 777 "$exchange"
+          docker run --rm --entrypoint python -v "$PWD/tests:/tests:ro" -v "$exchange:/exchange" \
+            "$NOTEBOOK@$NOTEBOOK_DIGEST" /tests/runtime_smoke.py dump /exchange/runtime.pkl
+          docker run --rm --entrypoint python -v "$PWD/tests:/tests:ro" -v "$exchange:/exchange" \
+            "$PROXY@$PROXY_DIGEST" /tests/runtime_smoke.py load /exchange/runtime.pkl
+      - name: Proxy health and Jupyter base path
+        run: |
+          docker network create nitro-runtime-test
+          docker run -d --name submission-proxy --network nitro-runtime-test \
+            -e JUDGE_BASE_URL=http://judge.invalid/api \
+            -e ORGANIZATION_SLUG=test -e COMPETITION_SLUG=test \
+            -e JUPYTER_BASE_URL=http://jupyter-server:8888/contest/ \
+            "$PROXY@$PROXY_DIGEST"
+          docker run -d --name jupyter-server --network nitro-runtime-test \
+            --cap-add NET_ADMIN -p 18888:8888 \
+            -e PROXY_URL=http://submission-proxy:9000 \
+            -e PROXY_URL_CLIENT=http://localhost:9000 \
+            -e NITRO_SUBMISSION_PROXY_URL=http://submission-proxy:9000 \
+            "$NOTEBOOK@$NOTEBOOK_DIGEST" /contest/
+          for _ in $(seq 1 60); do
+            curl --fail --silent http://localhost:18888/contest/login >/dev/null && break
+            sleep 2
+          done
+          curl --fail http://localhost:18888/contest/login >/dev/null
+          docker exec submission-proxy python -c \
+            'from urllib.request import urlopen; assert urlopen("http://localhost:9000/health").status == 200'
+      - name: Verify public candidates before release tags
+        run: |
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$NOTEBOOK@$NOTEBOOK_DIGEST" >/dev/null || {
+            echo '::error::Make nitro-contestant-notebook public in GitHub package settings, then rerun.'
+            exit 1
+          }
+          docker buildx imagetools inspect "$PROXY@$PROXY_DIGEST" >/dev/null || {
+            echo '::error::Make nitro-submission-proxy public in GitHub package settings, then rerun.'
+            exit 1
+          }
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish exact tag, then tested aliases
+        run: |
+          if docker buildx imagetools inspect "$NOTEBOOK:$VERSION" >/dev/null 2>&1; then
+            test "$(docker buildx imagetools inspect "$NOTEBOOK:$VERSION" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
+          else
+            docker buildx imagetools create --prefer-index=false --tag "$NOTEBOOK:$VERSION" "$NOTEBOOK@$NOTEBOOK_DIGEST"
+          fi
+          if docker buildx imagetools inspect "$PROXY:$VERSION" >/dev/null 2>&1; then
+            test "$(docker buildx imagetools inspect "$PROXY:$VERSION" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
+          else
+            docker buildx imagetools create --prefer-index=false --tag "$PROXY:$VERSION" "$PROXY@$PROXY_DIGEST"
+          fi
+          for tag in 1.0 stable; do
+            docker buildx imagetools create --prefer-index=false --tag "$NOTEBOOK:$tag" "$NOTEBOOK@$NOTEBOOK_DIGEST"
+            docker buildx imagetools create --prefer-index=false --tag "$PROXY:$tag" "$PROXY@$PROXY_DIGEST"
+          done
+      - name: Verify anonymous AMD64 pulls and aliases
+        run: |
+          docker logout ghcr.io
+          test "$(docker buildx imagetools inspect "$NOTEBOOK:$VERSION" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
+          test "$(docker buildx imagetools inspect "$NOTEBOOK:1.0" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
+          test "$(docker buildx imagetools inspect "$NOTEBOOK:stable" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
+          test "$(docker buildx imagetools inspect "$PROXY:$VERSION" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
+          test "$(docker buildx imagetools inspect "$PROXY:1.0" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
+          test "$(docker buildx imagetools inspect "$PROXY:stable" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
+          test "$(docker buildx imagetools inspect "$NOTEBOOK@$NOTEBOOK_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
+          test "$(docker buildx imagetools inspect "$PROXY@$PROXY_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
+          docker pull --platform linux/amd64 "$NOTEBOOK@$NOTEBOOK_DIGEST"
+          docker pull --platform linux/amd64 "$PROXY@$PROXY_DIGEST"
