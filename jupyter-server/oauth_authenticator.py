@@ -37,6 +37,8 @@ def hash_password(password):
 class OAuthLoginHandler(JupyterHandler):
     """Handler for /login that displays custom login page and processes credentials"""
 
+    _LEGACY_TOKENS_COOKIE = 'oauth_tokens'
+
     def check_xsrf_cookie(self):
         """Disable XSRF check for login endpoint"""
         pass
@@ -126,21 +128,10 @@ class OAuthLoginHandler(JupyterHandler):
                 self.set_status(401)
                 self.finish({'error': result['error']})
             elif result:
-                # Store in memory cache
-                identity_provider._token_cache = result
-
-                # Store tokens securely in encrypted cookie for persistence
-                # Cookie should expire when refresh token expires, not access token
-                cookie_max_age_days = identity_provider.get_cookie_max_age_days(result.get('refresh_token_exp'))
-
-                self.set_secure_cookie(
-                    'oauth_tokens',
-                    json.dumps(result),
-                    expires_days=cookie_max_age_days,
-                    httponly=True,
-                    secure=False,
-                    samesite='Lax'
-                )
+                identity_provider._tokens = result
+                user = User(username=result['username'])
+                identity_provider.set_login_cookie(self, user)
+                self.clear_cookie(self._LEGACY_TOKENS_COOKIE)
 
                 # Redirect to the next page or home
                 next_url = self.get_argument('next', self.base_url)
@@ -160,24 +151,14 @@ class OAuthLogoutHandler(JupyterHandler):
 
     async def get(self):
         """Handle logout - revoke token and clear cookies"""
-        # Get tokens from cookie
-        tokens_cookie = self.get_secure_cookie('oauth_tokens')
+        identity_provider = self.settings.get('identity_provider')
 
-        if tokens_cookie:
-            try:
-                tokens = json.loads(tokens_cookie.decode('utf-8'))
-                refresh_token = tokens.get('refresh_token')
+        if self.current_user:
+            refresh_token = identity_provider._tokens['refresh_token']
+            identity_provider._tokens = None
+            await identity_provider.revoke_token(refresh_token)
 
-                if refresh_token:
-                    identity_provider = self.settings.get('identity_provider')
-                    if identity_provider:
-                        # Revoke the refresh token
-                        await identity_provider.revoke_token(refresh_token)
-            except Exception as e:
-                self.log.error(f"Error during logout token revocation: {e}")
-
-        # Clear the oauth tokens cookie
-        self.clear_cookie('oauth_tokens')
+        identity_provider.clear_login_cookie(self)
 
         # Redirect to login page
         self.redirect(self.base_url + 'login')
@@ -202,32 +183,13 @@ class JudgeConfigHandler(JupyterHandler):
         self.finish()
 
     async def get(self):
-        """Return minimal judge configuration including access token
-
-        Note: If this handler is executing, it means get_user() was called by Jupyter's
-        authentication system and returned successfully. We read the access token from
-        the in-memory cache (populated by get_user()) which is always up-to-date.
-        """
+        """Return minimal judge configuration including access token"""
         import os
 
-        # Get username from cookie to look up in cache
-        tokens_cookie = self.get_secure_cookie('oauth_tokens')
         access_token = ''
-
-        if tokens_cookie:
-            try:
-                tokens = json.loads(tokens_cookie.decode('utf-8'))
-
-                # Try to get token from in-memory cache first (most up-to-date)
-                identity_provider = self.settings.get('identity_provider')
-                if identity_provider and identity_provider._token_cache:
-                    access_token = identity_provider._token_cache.get('access_token', '')
-                else:
-                    # Fallback to cookie if cache miss
-                    access_token = tokens.get('access_token', '')
-
-            except Exception as e:
-                self.log.error(f"Error reading tokens: {e}")
+        if self.current_user:
+            identity_provider = self.settings.get('identity_provider')
+            access_token = identity_provider._tokens['access_token']
 
         # Build minimal configuration response
         # Use PROXY_URL_CLIENT for browser requests, fallback to PROXY_URL
@@ -247,6 +209,8 @@ class OAuthIdentityProvider(IdentityProvider):
     Handles automatic token refresh based on JWT exp claim.
     """
 
+    _REFRESH_REFUSED_STATUS_CODES = (401, 325)
+
     oauth_base_url = Unicode(
         config=True,
         help="Base URL of the OAuth service (e.g., https://your-service.com)"
@@ -261,8 +225,7 @@ class OAuthIdentityProvider(IdentityProvider):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.http_client = AsyncHTTPClient()
-        # In-memory token cache (single user per container)
-        self._token_cache = None
+        self._tokens = None
         # Lock to prevent concurrent refresh attempts with token rotation
         self._refresh_lock = asyncio.Lock()
 
@@ -285,20 +248,6 @@ class OAuthIdentityProvider(IdentityProvider):
         except Exception as e:
             self.log.error(f"Failed to decode JWT: {e}")
             return None
-
-    def get_cookie_max_age_days(self, exp_timestamp):
-        """Calculate cookie max age in days based on token expiration"""
-        if not exp_timestamp:
-            return 7
-
-        current_time = int(time.time())
-        seconds_until_expiry = exp_timestamp - current_time
-
-        if seconds_until_expiry <= 0:
-            return 0.01
-
-        days = seconds_until_expiry / 86400.0
-        return max(days, 0.01)
 
     def is_token_expired(self, exp_timestamp):
         """Check if a token is expired or about to expire"""
@@ -346,15 +295,10 @@ class OAuthIdentityProvider(IdentityProvider):
             access_jwt_payload = self.decode_jwt_payload(access_token) if access_token else None
             access_token_exp = access_jwt_payload.get('exp') if access_jwt_payload else None
 
-            # Decode exp from JWT refresh token (for cookie expiration)
-            refresh_jwt_payload = self.decode_jwt_payload(refresh_token) if refresh_token else None
-            refresh_token_exp = refresh_jwt_payload.get('exp') if refresh_jwt_payload else None
-
             return {
                 'access_token': access_token,
                 'refresh_token': refresh_token,
                 'access_token_exp': access_token_exp,
-                'refresh_token_exp': refresh_token_exp,
                 'username': response_username
             }
 
@@ -373,7 +317,10 @@ class OAuthIdentityProvider(IdentityProvider):
             return {'error': f'Request failed: {str(e)}'}
 
     async def refresh_access_token(self, refresh_token, username):
-        """Refresh the access token using the refresh token."""
+        """Refresh the access token using the refresh token.
+
+        Returns None when the judge refuses the refresh token. Raises on any other failure.
+        """
         refresh_url = f"{self.oauth_base_url.rstrip('/')}/auth/refreshToken"
         body = {'refreshToken': refresh_token}
 
@@ -399,25 +346,19 @@ class OAuthIdentityProvider(IdentityProvider):
             access_jwt_payload = self.decode_jwt_payload(access_token) if access_token else None
             access_token_exp = access_jwt_payload.get('exp') if access_jwt_payload else None
 
-            # Decode exp from JWT refresh token (for cookie expiration)
-            refresh_jwt_payload = self.decode_jwt_payload(new_refresh_token) if new_refresh_token else None
-            refresh_token_exp = refresh_jwt_payload.get('exp') if refresh_jwt_payload else None
-
             self.log.info(f"Token refreshed successfully for user {username}")
 
             return {
                 'access_token': access_token,
                 'refresh_token': new_refresh_token,
                 'access_token_exp': access_token_exp,
-                'refresh_token_exp': refresh_token_exp,
                 'username': username
             }
 
         except HTTPError as e:
-            self.log.error(f"Token refresh failed: {e}")
-            return None
-        except Exception as e:
-            self.log.error(f"Unexpected error during token refresh: {e}")
+            if e.code not in self._REFRESH_REFUSED_STATUS_CODES:
+                raise
+            self.log.error(f"Token refresh refused for user {username}: {e}")
             return None
 
     async def revoke_token(self, refresh_token):
@@ -450,65 +391,37 @@ class OAuthIdentityProvider(IdentityProvider):
             return False
 
     async def get_user(self, handler):
-        """Get authenticated user, using in-memory cache with cookie fallback."""
-        tokens_cookie = handler.get_secure_cookie('oauth_tokens')
-        if not tokens_cookie:
+        """Get the logged-in user, refreshing the judge tokens shortly before the access token expires."""
+        user = self.get_user_cookie(handler)
+        if not user:
             return None
+        if not self._holds_tokens_for_user(user):
+            return None
+        if not self.is_token_expired(self._tokens['access_token_exp']):
+            return user
 
-        try:
-            tokens = json.loads(tokens_cookie.decode('utf-8'))
-            username = tokens.get('username')
-            if not username:
+        async with self._refresh_lock:
+            if not self._holds_tokens_for_user(user):
+                return None
+            if not self.is_token_expired(self._tokens['access_token_exp']):
+                return user
+
+            self.log.info(f"Access token expired for user {user.username}, attempting refresh")
+            refresh_token = self._tokens['refresh_token']
+            try:
+                new_tokens = await self.refresh_access_token(refresh_token, user.username)
+            except Exception as e:
+                self.log.error(f"Token refresh failed for user {user.username}, keeping the current tokens: {e}")
+                return user
+
+            self._tokens = new_tokens
+            if not new_tokens:
                 return None
 
-            # Get from cache or load from cookie
-            if not self._token_cache:
-                self._token_cache = {
-                    'access_token': tokens.get('access_token'),
-                    'refresh_token': tokens.get('refresh_token'),
-                    'access_token_exp': tokens.get('access_token_exp'),
-                    'refresh_token_exp': tokens.get('refresh_token_exp'),
-                    'username': username
-                }
+        return user
 
-            # Refresh if expired (using lock to prevent concurrent refresh with token rotation)
-            if self.is_token_expired(self._token_cache.get('access_token_exp')):
-                async with self._refresh_lock:
-                    # Double-check token expiration inside lock - another request may have already refreshed
-                    if self._token_cache and not self.is_token_expired(self._token_cache.get('access_token_exp')):
-                        # Token was refreshed by another request while we waited for lock
-                        self.log.info(f"Token already refreshed for user {username} by concurrent request")
-                        return User(username=username)
-
-                    self.log.info(f"Access token expired for user {username}, attempting refresh")
-                    refresh_token = self._token_cache.get('refresh_token') if self._token_cache else None
-                    if not refresh_token:
-                        self._token_cache = None
-                        return None
-
-                    new_tokens = await self.refresh_access_token(refresh_token, username)
-                    if not new_tokens:
-                        self.log.error(f"Token refresh returned None for user {username}, clearing cache")
-                        self._token_cache = None
-                        return None
-
-                    # Update cache and cookie
-                    self._token_cache = new_tokens
-                    cookie_max_age_days = self.get_cookie_max_age_days(new_tokens.get('refresh_token_exp'))
-                    handler.set_secure_cookie(
-                        'oauth_tokens',
-                        json.dumps(new_tokens),
-                        expires_days=cookie_max_age_days,
-                        httponly=True,
-                        secure=False,
-                        samesite='Lax'
-                    )
-
-            return User(username=username)
-
-        except Exception as e:
-            self.log.error(f"Error in get_user: {e}")
-            return None
+    def _holds_tokens_for_user(self, user):
+        return self._tokens is not None and self._tokens['username'] == user.username
 
     def get_handlers(self):
         """Return custom handlers for login, logout, and judge config."""
