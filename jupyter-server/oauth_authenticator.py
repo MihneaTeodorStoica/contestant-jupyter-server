@@ -333,8 +333,10 @@ class OAuthIdentityProvider(IdentityProvider):
             response = await self.http_client.fetch(request)
             tokens = json.loads(response.body.decode('utf-8'))
 
-            # Extract username from x-set-username header
-            response_username = response.headers.get('x-set-username', username)
+            response_username = response.headers.get('x-username')
+            if not response_username:
+                self.log.error(f"OAuth login response for {username} has no x-username header")
+                return {'error': 'Request failed: the judge did not return a username'}
 
             # Normalize token field names
             access_token = tokens.get('access_token') or tokens.get('accessToken')
@@ -420,18 +422,19 @@ class OAuthIdentityProvider(IdentityProvider):
 
     async def revoke_token(self, refresh_token):
         """Revoke the refresh token with the OAuth service."""
-        revoke_url = f"{self.oauth_base_url.rstrip('/')}/auth/revokeToken"
+        revoke_url = f"{self.oauth_base_url.rstrip('/')}/auth/sessions/current"
         body = {'refreshToken': refresh_token}
 
         try:
             request = HTTPRequest(
                 url=revoke_url,
-                method='POST',
+                method='DELETE',
                 headers={
                     'Content-Type': 'application/x-www-form-urlencoded',
                     'User-Agent': 'JupyterServer/2.0'
                 },
                 body=urlencode(body),
+                allow_nonstandard_methods=True,
                 validate_cert=False  # Set to True in production with valid certs
             )
 

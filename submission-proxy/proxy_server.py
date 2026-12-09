@@ -533,7 +533,8 @@ class GenericProxyHandler(CorsHandler):
             body = _inject_script_output(body, inject_script_output)
         self.set_status(status)
         _copy_response_headers(self, response_headers, recompute_length=bool(inject_script_output), body=body)
-        self.write(body)
+        if body:
+            self.write(body)
 
     def _relay_error(self, exc: httpclient.HTTPError, inject_script_output: str) -> None:
         self.set_status(exc.code if exc.code else 500)

@@ -79,7 +79,9 @@ export async function fetchTasks(
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to fetch tasks: ${response.statusText}`);
+    const responseText = await response.text();
+    const parsed = parseErrorResponse(response, responseText);
+    throw new Error(`Failed to fetch tasks: ${parsed.message}`);
   }
 
   return await response.json();
