@@ -16,8 +16,8 @@ COMPETITION=$2
 TAG_SUFFIX="latest"
 
 # Image tags
-NOTEBOOK_TAG="nitroai/${ORGANIZATION}-${COMPETITION}-notebook:${TAG_SUFFIX}"
-JUDGE_PROXY_TAG="nitroai/${ORGANIZATION}-${COMPETITION}-judge-proxy:${TAG_SUFFIX}"
+NOTEBOOK_TAG="nitroai/${ORGANIZATION}_${COMPETITION}-notebook:${TAG_SUFFIX}"
+JUDGE_PROXY_TAG="nitroai/${ORGANIZATION}_${COMPETITION}-judge-proxy:${TAG_SUFFIX}"
 
 echo "Building and pushing images with tag suffix: ${TAG_SUFFIX}"
 echo "Notebook image: ${NOTEBOOK_TAG}"
