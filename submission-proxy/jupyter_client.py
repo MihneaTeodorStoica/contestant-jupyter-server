@@ -41,6 +41,8 @@ class JupyterClient:
     a string.
     """
 
+    _JUDGE_CONFIG_TIMEOUT_S = 30.0
+
     def __init__(self, base_url: str, cookie_header: str) -> None:
         self._base_url = base_url.rstrip("/") + "/"
         self._cookie_header = cookie_header
@@ -87,6 +89,23 @@ class JupyterClient:
 
         logger.info("Fetched %d bytes from Jupyter (%s)", len(response.body), file_path)
         return response.body
+
+    async def fetch_judge_access_token(self) -> str:
+        url = f"{self._base_url}judge-config"
+        response = await self._http.fetch(httpclient.HTTPRequest(
+            url=url,
+            method="GET",
+            headers=self._auth_headers(),
+            validate_cert=False,
+            follow_redirects=False,
+            request_timeout=self._JUDGE_CONFIG_TIMEOUT_S,
+        ))
+        judge_config_text = response.body.decode("utf-8")
+        judge_config = json.loads(judge_config_text)
+        access_token = judge_config["accessToken"]
+        if not access_token:
+            raise JupyterAuthError("Jupyter has no logged-in contestant for this request")
+        return access_token
 
     # ------------------------------------------------------------------ kernels
 

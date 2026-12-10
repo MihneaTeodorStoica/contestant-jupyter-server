@@ -351,11 +351,24 @@ class GenericProxyHandler(CorsHandler):
             )
             return
 
+        jupyter = self._build_jupyter_client()
+        try:
+            access_token = await jupyter.fetch_judge_access_token()
+        except Exception as e:
+            logger.error("Could not get the judge token from Jupyter before the forward: %s", e)
+            self._write_json_error(
+                502,
+                f"Could not get the judge token from Jupyter: {e}",
+                prejudging_result.script_output,
+            )
+            return
+
         await self._proxy_unchanged(
             path,
             new_body,
             content_type=multipart.CONTENT_TYPE,
             inject_script_output=prejudging_result.script_output,
+            access_token=access_token,
         )
 
     async def _prepare_submit(
@@ -377,8 +390,7 @@ class GenericProxyHandler(CorsHandler):
         except (KeyError, ValueError, UnicodeDecodeError) as e:
             raise _SubmitPreparationError(f"Invalid submission payload: {e}")
 
-        jupyter_base_url = os.environ.get("JUPYTER_BASE_URL", "")
-        jupyter = from_request_headers(jupyter_base_url, self.request.headers)
+        jupyter = self._build_jupyter_client()
         if jupyter is None:
             raise _SubmitPreparationError("JUPYTER_BASE_URL is not configured")
 
@@ -422,11 +434,16 @@ class GenericProxyHandler(CorsHandler):
             task_id=task_id,
         )
 
+        try:
+            access_token = await jupyter.fetch_judge_access_token()
+        except Exception as e:
+            raise _SubmitPreparationError(f"Could not get the judge token from Jupyter: {e}")
+
         result = await AppState.prejudger.run(
             output_content,
             task,
             jupyter,
-            auth_headers=self._build_backend_auth_headers(),
+            auth_headers=self._build_backend_auth_headers(access_token),
             live_popens=live_popens,
         )
 
@@ -449,10 +466,11 @@ class GenericProxyHandler(CorsHandler):
         body: bytes,
         content_type: Optional[str],
         inject_script_output: str = "",
+        access_token: Optional[str] = None,
     ) -> None:
         """Forward ``body`` to the judge, optionally injecting prejudging output."""
         url = self._build_target_url(path)
-        headers = self._build_forwarding_headers(content_type)
+        headers = self._build_forwarding_headers(content_type, access_token)
 
         try:
             response = await httpclient.AsyncHTTPClient().fetch(httpclient.HTTPRequest(
@@ -497,19 +515,18 @@ class GenericProxyHandler(CorsHandler):
             url = f"{url}?{self.request.query}"
         return url
 
-    def _build_backend_auth_headers(self) -> dict:
-        """Auth headers to attach to outbound backend calls made during prejudging.
+    def _build_jupyter_client(self) -> Optional[JupyterClient]:
+        jupyter_base_url = os.environ.get("JUPYTER_BASE_URL", "")
+        return from_request_headers(jupyter_base_url, self.request.headers)
 
-        Forwards just the contestant's identity-bearing headers; the bypass
-        key is added by ``BackendTaskFileStore`` itself.
-        """
-        headers: dict = {}
+    def _build_backend_auth_headers(self, access_token: str) -> dict:
+        headers: dict = {"Authorization": f"Bearer {access_token}"}
         for name, value in self.request.headers.get_all():
-            if name.lower() in ("authorization", "cookie"):
+            if name.lower() == "cookie":
                 headers[name] = value
         return headers
 
-    def _build_forwarding_headers(self, content_type: Optional[str]) -> dict:
+    def _build_forwarding_headers(self, content_type: Optional[str], access_token: Optional[str]) -> dict:
         headers = {}
         for name, value in self.request.headers.get_all():
             if name.lower() in ("host", "content-length"):
@@ -517,6 +534,8 @@ class GenericProxyHandler(CorsHandler):
             headers[name] = value
         if content_type:
             headers["Content-Type"] = content_type
+        if access_token:
+            headers["Authorization"] = f"Bearer {access_token}"
         if AppState.session_bypass_key:
             headers["X-Session-Whitelist-Bypass-Key"] = AppState.session_bypass_key
         return headers
@@ -533,7 +552,8 @@ class GenericProxyHandler(CorsHandler):
             body = _inject_script_output(body, inject_script_output)
         self.set_status(status)
         _copy_response_headers(self, response_headers, recompute_length=bool(inject_script_output), body=body)
-        self.write(body)
+        if body:
+            self.write(body)
 
     def _relay_error(self, exc: httpclient.HTTPError, inject_script_output: str) -> None:
         self.set_status(exc.code if exc.code else 500)
