@@ -30,13 +30,7 @@ export interface SubmissionRecord {
   completeSubtaskMetricValues?: number[];
 }
 
-const TERMINAL_SCORING_STATES = new Set([
-  'scored',
-  'partially_scored',
-  'failed',
-  'rejected',
-  'error',
-]);
+const TERMINAL_SCORING_STATES = new Set(['success', 'fail']);
 
 export class JudgeClient {
   private http: AxiosInstance;

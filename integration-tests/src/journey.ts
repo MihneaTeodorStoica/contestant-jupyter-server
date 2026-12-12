@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { JudgeClient } from './clients/judge';
+import { JudgeClient, SubmissionRecord } from './clients/judge';
 import { JupyterClient } from './clients/jupyter';
 import { ProxyClient } from './clients/proxy';
 import { Config } from './config';
@@ -17,6 +17,7 @@ export interface JourneyOptions {
   files: TaskFiles;
   outputFilename: string;
   runNotebook: boolean;
+  waitForScoring?: boolean;
   extraContestantFiles?: { remoteName: string; localPath: string }[];
   overrides?: JourneyOverrides;
 }
@@ -26,6 +27,7 @@ export interface JourneyResult {
   submissionStatus: number;
   submissionBody: unknown;
   submissionId?: string;
+  scoredSubmission?: SubmissionRecord;
 }
 
 export async function runJourney(
@@ -125,11 +127,17 @@ export async function runJourney(
         ? ((result.body as any).submissionID as string)
         : undefined;
 
+    let scoredSubmission: SubmissionRecord | undefined;
+    if (opts.waitForScoring && submissionId) {
+      scoredSubmission = await judge.waitForScoring(submissionId);
+    }
+
     return {
       taskId: task.id,
       submissionStatus: result.status,
       submissionBody: result.body,
       submissionId,
+      scoredSubmission,
     };
   } finally {
     await judge.deleteTask(config.organizationSlug, config.competitionSlug, task.id);

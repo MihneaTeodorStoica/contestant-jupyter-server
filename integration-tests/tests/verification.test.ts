@@ -5,6 +5,8 @@ import { sampleTasks } from '../src/helpers/sample-tasks';
 
 const VERIFICATION_DIR = path.resolve(__dirname, '..', 'fixtures', 'verification');
 
+const EXPECTED_SCORE = 42;
+
 const VERIFICATION_JUDGING_FUNCTION = `
 score = float(submission['output_values'].iloc[0])
 return score, score, score, score
@@ -19,6 +21,7 @@ describe('Score-validation journey', () => {
       files: sampleTasks.csvPassthrough,
       outputFilename: 'submission.csv',
       runNotebook: true,
+      waitForScoring: true,
       overrides: {
         preJudgingScriptPath: path.join(VERIFICATION_DIR, 'pre_judging_script.py'),
         testDataPath:         path.join(VERIFICATION_DIR, 'test_data.csv'),
@@ -30,5 +33,7 @@ describe('Score-validation journey', () => {
     expect(result.submissionStatus).toBeGreaterThanOrEqual(200);
     expect(result.submissionStatus).toBeLessThan(300);
     expect(result.submissionId).toBeDefined();
+    expect(result.scoredSubmission?.state).toBe('success');
+    expect(result.scoredSubmission?.partialSubtaskScores).toEqual([EXPECTED_SCORE]);
   });
 });
