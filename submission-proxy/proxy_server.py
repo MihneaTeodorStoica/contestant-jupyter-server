@@ -29,7 +29,7 @@ Environment variables:
 
 Forwarded requests carry the contestant's device ID in ``x-nitro-device-id``,
 read from the judge's ``Device`` cookie. A client-sent ``x-nitro-device-id``
-is dropped.
+is dropped, and so is the client's ``Cookie`` header.
 """
 
 import asyncio
@@ -526,7 +526,7 @@ class GenericProxyHandler(CorsHandler):
     def _build_forwarding_headers(self, content_type: Optional[str], access_token: Optional[str]) -> dict:
         headers = {}
         for name, value in self.request.headers.get_all():
-            if name.lower() in ("host", "content-length", DEVICE_ID_HEADER):
+            if name.lower() in ("host", "content-length", "cookie", DEVICE_ID_HEADER):
                 continue
             headers[name] = value
         if content_type:
