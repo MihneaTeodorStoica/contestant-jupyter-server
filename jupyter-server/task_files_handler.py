@@ -48,21 +48,13 @@ class TaskFilesHandler(JupyterHandler):
 
     @web.authenticated
     async def post(self, task_id):
-        request_body = json.loads(self.request.body or b'{}')
-        overwrite = request_body.get('overwrite', False)
-
         running_download = TaskFilesHandler._download
         if running_download is not None and running_download.state == 'running':
-            self._finish_json(409, {'message': 'Another download is running.', 'existing': []})
+            self._finish_json(409, {'message': 'Another download is running.'})
             return
 
-        folder_name = f'task-{task_id}'
+        folder_name = task_id
         folder = Path(self.contents_manager.root_dir) / folder_name
-        existing = self._list_file_names(folder)
-        if existing and not overwrite:
-            self._finish_json(409, {'message': f'The folder {folder_name} already has files.', 'existing': existing})
-            return
-
         folder.mkdir(exist_ok=True)
         download = TaskFilesDownload(taskID=task_id, folder=folder_name)
         TaskFilesHandler._download = download
@@ -77,13 +69,6 @@ class TaskFilesHandler(JupyterHandler):
         self.set_status(status)
         self.set_header('Content-Type', 'application/json')
         self.finish(json.dumps(payload))
-
-    @staticmethod
-    def _list_file_names(folder):
-        if not folder.is_dir():
-            return []
-        file_names = [entry.name for entry in folder.iterdir()]
-        return sorted(file_names)
 
     def _build_proxy_headers(self):
         identity_provider = self.settings.get('identity_provider')

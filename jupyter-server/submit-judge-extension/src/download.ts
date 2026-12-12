@@ -66,10 +66,6 @@ async function postWithOverwriteConfirmation(
     return firstResponse;
   }
   const conflict: IExistingFiles = await firstResponse.json();
-  if (conflict.existing.length === 0) {
-    await showMessage('Not started', conflict.message);
-    return null;
-  }
   const overwrite = await confirmOverwrite(conflict);
   if (!overwrite) {
     return null;
@@ -119,14 +115,13 @@ function waitForNextPoll(): Promise<void> {
 
 async function followDownload(app: JupyterFrontEnd, taskID: string): Promise<ITaskFilesDownload> {
   const progressText = new Widget();
-  progressText.node.textContent = 'Starting...';
   const progressDialog = new Dialog({
     title: 'Downloading task files',
     body: progressText,
     buttons: [Dialog.okButton({ label: 'Hide' })],
     hasClose: false
   });
-  void progressDialog.launch();
+  let progressDialogLaunched = false;
 
   try {
     for (;;) {
@@ -136,6 +131,11 @@ async function followDownload(app: JupyterFrontEnd, taskID: string): Promise<ITa
         return download;
       }
       progressText.node.textContent = describeProgress(download);
+      const hasBytesToReport = download.bytesWritten > 0;
+      if (hasBytesToReport && !progressDialogLaunched) {
+        progressDialogLaunched = true;
+        void progressDialog.launch();
+      }
       await waitForNextPoll();
     }
   } finally {
@@ -172,10 +172,7 @@ async function downloadTaskFiles(app: JupyterFrontEnd, fileBrowser: FileBrowser)
     return;
   }
 
-  const startResponse = await postWithOverwriteConfirmation(app, `task-files/${taskID}`, {});
-  if (startResponse === null) {
-    return;
-  }
+  const startResponse = await postJSON(app, `task-files/${taskID}`, {});
   if (!startResponse.ok) {
     const message = await readErrorMessage(startResponse);
     await showMessage('Download failed', message);
