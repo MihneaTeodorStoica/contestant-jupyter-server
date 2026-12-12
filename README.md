@@ -167,7 +167,7 @@ docker compose down
 | `could not select device driver "nvidia"` | You started with the GPU overlay but don't have the NVIDIA Container Toolkit (or a GPU). Drop the `-f docker-compose.gpu.yml` flag — see [section 4](#4-running-the-stack). |
 | Submissions fail with connection errors | The judge backend at `JUDGE_BASE_URL` isn't reachable from the proxy container. Double-check the URL and that the backend is running. |
 | `failed to create secret … no such file or directory` | The file `secrets/session_whitelist_bypass_key` is missing. See [step 2b](#b-create-the-secret-file) — an empty file is fine. |
-| `Nitro Judge refused this request because of its anti-cheat checks` | The competition uses anti-cheat, and the judge answered 480, 481 or 483. The proxy forwards the device ID from the judge's `Device` cookie, which the browser sends only to HTTPS hosts under `nitro-ai.org`. Open the judge in the same browser, follow its steps, then reload JupyterLab. `nitro-cli` in the terminal has no `Device` cookie, so it always gets this error in an anti-cheat competition. |
+| `Nitro Judge refused this request because of its anti-cheat checks` | The competition uses anti-cheat, and the judge answered 480, 481 or 483. The proxy forwards the device ID from the judge's `Device` cookie, which the browser sends only to HTTPS hosts under `nitro-ai.org`. Open the judge in the same browser, follow its steps, then reload JupyterLab. |
 
 ---
 
