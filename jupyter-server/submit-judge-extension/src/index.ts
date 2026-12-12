@@ -16,6 +16,7 @@ import { IDefaultFileBrowser, IFileBrowserFactory } from '@jupyterlab/filebrowse
 
 import { fetchConfig, fetchTasks, submitToJudge } from './api';
 import { SubmissionDialogWidget } from './dialog';
+import { addTaskFileCommands } from './download';
 import { SubmissionWaitOverlay } from './overlay';
 
 // SVG string for the Nitro logo icon
@@ -349,9 +350,12 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     const submitButton = new CommandToolbarButton({
       commands: app.commands,
-      id: 'submit-judge:submit'
+      id: 'submit-judge:submit',
+      label: '',
+      caption: 'Submit to Judge'
     });
     defaultFileBrowser.toolbar.addItem('submit-to-judge', submitButton);
+    addTaskFileCommands(app, defaultFileBrowser);
 
     notebookTracker.widgetAdded.connect((_sender, panel) => {
       const convertButton = new CommandToolbarButton({

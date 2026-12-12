@@ -26,6 +26,8 @@ from jupyter_server.auth.identity import IdentityProvider, User
 from jupyter_server.base.handlers import JupyterHandler
 from traitlets import Unicode, Integer
 
+from task_files_handler import ExtractHandler, TaskFilesHandler
+
 
 def hash_password(password):
     """Hash password with SHA-256 and encode as base64 (matching frontend behavior)"""
@@ -429,6 +431,8 @@ class OAuthIdentityProvider(IdentityProvider):
             ('/login', OAuthLoginHandler),
             ('/logout', OAuthLogoutHandler),
             ('/judge-config', JudgeConfigHandler),
+            (r'/task-files/(\d+)', TaskFilesHandler),
+            ('/extract', ExtractHandler),
         ]
 
     @property

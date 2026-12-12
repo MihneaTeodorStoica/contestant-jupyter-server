@@ -68,10 +68,12 @@ RUN fix-permissions /opt/conda/share/jupyter/labextensions/submit-judge-extensio
 RUN jupyter labextension list
 
 COPY oauth_authenticator.py /etc/jupyter/
+COPY task_files_handler.py /etc/jupyter/
 COPY jupyter_server_config.py /etc/jupyter/
 COPY templates/ /opt/conda/share/jupyter/server/templates/
 
 RUN chmod 644 /etc/jupyter/oauth_authenticator.py && \
+    chmod 644 /etc/jupyter/task_files_handler.py && \
     chmod 644 /etc/jupyter/jupyter_server_config.py && \
     chmod -R 755 /opt/conda/share/jupyter/server/templates/ && \
     find /opt/conda/share/jupyter/server/templates/ -type f -exec chmod 644 {} \;

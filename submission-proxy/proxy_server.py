@@ -78,6 +78,8 @@ PREDICTOR_HELPER_PATH = Path(__file__).parent / "predictor.py"
 # file-fetch path.
 _PROXY_REQUEST_TIMEOUT_S = 120.0
 _PROXY_CONNECT_TIMEOUT_S = 20.0
+_TASK_FILE_CONTENT_TIMEOUT_S = 3600.0
+_TASK_FILE_CONTENT_MAX_BYTES = int(100e9)
 
 SUBMIT_TASK_PATH_RE = re.compile(r"/task/([^/]+)/submit")
 
@@ -520,7 +522,7 @@ class GenericProxyHandler(CorsHandler):
 
         if path in self.PATH_TRANSFORMS:
             transformed = self.PATH_TRANSFORMS[path].format(org=org_slug, comp=comp_slug)
-        elif path.startswith("/task/") and "/submit" in path:
+        elif path.startswith("/task/"):
             transformed = f"/organization/{org_slug}/competition/{comp_slug}{path}"
         else:
             transformed = path
@@ -628,6 +630,63 @@ class GenericProxyHandler(CorsHandler):
     def _extract_task_id(path: str) -> Optional[str]:
         match = SUBMIT_TASK_PATH_RE.search(path)
         return match.group(1) if match else None
+
+
+class TaskFileContentHandler(GenericProxyHandler):
+    SUPPORTED_METHODS = ("GET", "OPTIONS")
+
+    async def get(self, task_id: str) -> None:
+        location_url = self._build_target_url(f"/task/{task_id}/url")
+        headers = self._build_forwarding_headers(None, None)
+        try:
+            location_response = await httpclient.AsyncHTTPClient().fetch(httpclient.HTTPRequest(
+                url=location_url,
+                method="GET",
+                headers=headers,
+                validate_cert=False,
+                request_timeout=_PROXY_REQUEST_TIMEOUT_S,
+                connect_timeout=_PROXY_CONNECT_TIMEOUT_S,
+            ))
+        except httpclient.HTTPError as e:
+            logger.error("Judge refused the task-file URL (%s): %s", e.code, e.message)
+            self._relay_error(e, "")
+            return
+
+        file_location = json.loads(location_response.body)
+        content_disposition = file_location.get("contentDisposition")
+        if content_disposition:
+            self.set_header("Content-Disposition", content_disposition)
+        self.set_header("Content-Type", "application/octet-stream")
+
+        storage_answered_ok = False
+
+        def read_status_line(header_line: str) -> None:
+            nonlocal storage_answered_ok
+            if header_line.startswith("HTTP/"):
+                status_code = header_line.split()[1]
+                storage_answered_ok = status_code == "200"
+
+        def relay_chunk(chunk: bytes) -> None:
+            if storage_answered_ok:
+                self.write(chunk)
+                self.flush()
+
+        storage_client = httpclient.AsyncHTTPClient(force_instance=True, max_body_size=_TASK_FILE_CONTENT_MAX_BYTES)
+        try:
+            await storage_client.fetch(httpclient.HTTPRequest(
+                url=file_location["url"],
+                method="GET",
+                request_timeout=_TASK_FILE_CONTENT_TIMEOUT_S,
+                connect_timeout=_PROXY_CONNECT_TIMEOUT_S,
+                header_callback=read_status_line,
+                streaming_callback=relay_chunk,
+            ))
+        except httpclient.HTTPError as e:
+            logger.error("The object storage refused the task file (%s): %s", e.code, e.message)
+            self.clear_header("Content-Disposition")
+            self._write_json_error(502, "The task file could not be read from the storage.")
+        finally:
+            storage_client.close()
 
 
 # ============================================================================
@@ -749,6 +808,7 @@ def make_app() -> web.Application:
             (r"/health", HealthHandler),
             (r"/cancel-submission", CancelSubmissionHandler),
             (r"/submission-status", SubmissionStatusHandler),
+            (r"/task/([^/]+)/file-content", TaskFileContentHandler),
             (r"/(.*)", GenericProxyHandler),
         ],
         max_body_size=MAX_BODY_BYTES,
