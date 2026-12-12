@@ -42,6 +42,16 @@ _CONNECT_TIMEOUT_S = 20.0
 _last_request_finished_at: dict[str, float] = {}
 
 
+class TaskFileRefusedError(Exception):
+    """The backend answered a task-file read with an error status other than 404."""
+
+    def __init__(self, status: int, body: bytes, content_type: str) -> None:
+        super().__init__(f"The judge refused a task-file read with HTTP {status}")
+        self.status = status
+        self.body = body
+        self.content_type = content_type
+
+
 class BackendTaskFileStore:
     """Downloads task files from the competition backend by file category."""
 
@@ -65,6 +75,7 @@ class BackendTaskFileStore:
 
         Raises:
             FileNotFoundError: backend returned 404 (no such file/category).
+            TaskFileRefusedError: backend returned another error status.
             asyncio.CancelledError: the caller's task was cancelled.
             Exception: any other HTTP/transport error.
         """
@@ -119,6 +130,12 @@ class BackendTaskFileStore:
                     )
                     if exc.code == 404:
                         raise FileNotFoundError(f"Task file not found: {url}") from exc
+                    if exc.response is not None:
+                        # workaround: with streaming_callback, Tornado sends the body of an error response to the callback, so it is in the temp file and not in exc.response.body
+                        fh.flush()
+                        judge_body = tmp.read_bytes()
+                        content_type = exc.response.headers.get("Content-Type", "")
+                        raise TaskFileRefusedError(exc.code, judge_body, content_type) from exc
                     msg = exc.message or "HTTP error"
                     raise Exception(
                         f"Failed to download {url}: HTTP {exc.code} {msg}"

@@ -52,7 +52,7 @@ from urllib.parse import unquote, urlparse
 from tornado import httpclient, ioloop, web
 
 import multipart
-from backend_storage import BackendTaskFileStore
+from backend_storage import BackendTaskFileStore, TaskFileRefusedError
 from jupyter_client import JupyterClient, from_request_headers
 from prejudging import Prejudger, PrejudgingResult, PrejudgingSettings, TaskScriptResolver
 from secrets_loader import load_secret
@@ -348,6 +348,10 @@ class GenericProxyHandler(CorsHandler):
             return
         except asyncio.CancelledError:
             raise
+        except TaskFileRefusedError as e:
+            logger.error("The judge refused a task-file read (%s): %r", e.status, e.body)
+            self._relay_task_file_refusal(e)
+            return
         except Exception as e:
             logger.error("Prejudging failed unexpectedly: %s", e, exc_info=True)
             self._write_json_error(502, f"Prejudging failed: {e}")
@@ -590,6 +594,18 @@ class GenericProxyHandler(CorsHandler):
             exc.message or "Request failed",
             inject_script_output,
         )
+
+    def _relay_task_file_refusal(self, refusal: TaskFileRefusedError) -> None:
+        if refusal.status in ANTI_CHEAT_STATUSES:
+            self._write_json_error(refusal.status, _build_anti_cheat_message())
+            return
+        if not refusal.body:
+            self._write_json_error(refusal.status, "The judge refused to send the task's files.")
+            return
+        self.set_status(refusal.status)
+        if refusal.content_type:
+            self.set_header("Content-Type", refusal.content_type)
+        self.write(refusal.body)
 
     def _write_json_error(self, status: int, message: str, script_output: str = "") -> None:
         self.set_status(status)
