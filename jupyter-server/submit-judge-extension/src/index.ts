@@ -54,6 +54,33 @@ const convertIcon = new LabIcon({
   svgstr: convertIconSvg
 });
 
+function addSubmitButtonStyle(): void {
+  const submitButtonSelector =
+    ".jp-FileBrowser-toolbar > .jp-Toolbar-item .jp-ToolbarButtonComponent[data-command='submit-judge:submit']";
+  const style = document.createElement('style');
+  style.textContent = `
+    ${submitButtonSelector} {
+      width: auto;
+      padding: 0 8px;
+      background: rgb(229, 124, 93);
+    }
+    ${submitButtonSelector}:hover,
+    ${submitButtonSelector}:focus-visible {
+      background-color: rgb(204, 98, 68);
+    }
+    ${submitButtonSelector} .jp-ToolbarButtonComponent-label {
+      display: inline;
+      padding-left: 6px;
+      color: white;
+      font-weight: 600;
+    }
+    ${submitButtonSelector} svg path {
+      fill: white;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 /**
  * Initialization data for the submit-judge-extension
  */
@@ -348,14 +375,13 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     console.log('Convert to Python command registered');
 
+    addTaskFileCommands(app, defaultFileBrowser);
     const submitButton = new CommandToolbarButton({
       commands: app.commands,
-      id: 'submit-judge:submit',
-      label: '',
-      caption: 'Submit to Judge'
+      id: 'submit-judge:submit'
     });
     defaultFileBrowser.toolbar.addItem('submit-to-judge', submitButton);
-    addTaskFileCommands(app, defaultFileBrowser);
+    addSubmitButtonStyle();
 
     notebookTracker.widgetAdded.connect((_sender, panel) => {
       const convertButton = new CommandToolbarButton({
