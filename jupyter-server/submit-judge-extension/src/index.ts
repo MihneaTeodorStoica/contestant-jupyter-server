@@ -54,27 +54,27 @@ const convertIcon = new LabIcon({
   svgstr: convertIconSvg
 });
 
-function addSubmitButtonStyle(): void {
-  const submitButtonSelector =
-    ".jp-FileBrowser-toolbar > .jp-Toolbar-item .jp-ToolbarButtonComponent[data-command='submit-judge:submit']";
+function addNitroButtonStyle(): void {
+  const nitroButtonCommands = "[data-command='submit-judge:submit'], [data-command='submit-judge:download-task-files']";
+  const nitroButtonSelector = `.jp-FileBrowser-toolbar > .jp-Toolbar-item .jp-ToolbarButtonComponent:is(${nitroButtonCommands})`;
   const style = document.createElement('style');
   style.textContent = `
-    ${submitButtonSelector} {
+    ${nitroButtonSelector} {
       width: auto;
       padding: 0 8px;
       background: rgb(229, 124, 93);
     }
-    ${submitButtonSelector}:hover,
-    ${submitButtonSelector}:focus-visible {
+    ${nitroButtonSelector}:hover,
+    ${nitroButtonSelector}:focus-visible {
       background-color: rgb(204, 98, 68);
     }
-    ${submitButtonSelector} .jp-ToolbarButtonComponent-label {
+    ${nitroButtonSelector} .jp-ToolbarButtonComponent-label {
       display: inline;
       padding-left: 6px;
       color: white;
       font-weight: 600;
     }
-    ${submitButtonSelector} svg path {
+    ${nitroButtonSelector} svg path {
       fill: white;
     }
   `;
@@ -382,7 +382,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
       label: 'Submit'
     });
     defaultFileBrowser.toolbar.addItem('submit-to-judge', submitButton);
-    addSubmitButtonStyle();
+    addNitroButtonStyle();
 
     notebookTracker.widgetAdded.connect((_sender, panel) => {
       const convertButton = new CommandToolbarButton({

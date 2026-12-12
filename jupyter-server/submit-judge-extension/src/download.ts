@@ -235,7 +235,7 @@ export function addTaskFileCommands(app: JupyterFrontEnd, fileBrowser: FileBrows
   const downloadButton = new CommandToolbarButton({
     commands: app.commands,
     id: DOWNLOAD_COMMAND,
-    label: '',
+    label: 'Task files',
     caption: 'Download task files'
   });
   fileBrowser.toolbar.addItem('download-task-files', downloadButton);
