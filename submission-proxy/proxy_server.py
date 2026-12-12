@@ -20,7 +20,7 @@ Environment variables:
 - ``PROXY_CACHE_ROOT`` — path for cached task files (default
   ``/var/cache/proxy``).
 - ``PROXY_PREJUDGING_TIMEOUT_S`` — wall-clock timeout for a single
-  prejudging script run (default ``120``).
+  prejudging script run (default ``300``).
 - ``SESSION_WHITELIST_BYPASS_KEY_FILE`` /
   ``SESSION_WHITELIST_BYPASS_KEY``: bypass key sent as the
   ``X-Session-Whitelist-Bypass-Key`` header on the proxy's own task-file
