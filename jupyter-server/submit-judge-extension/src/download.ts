@@ -21,6 +21,11 @@ interface IExistingFiles {
   existing: string[];
 }
 
+interface IDownloadResult {
+  title: string;
+  body: string;
+}
+
 const DOWNLOAD_COMMAND = 'submit-judge:download-task-files';
 const EXTRACT_COMMAND = 'submit-judge:extract-zip';
 const PROGRESS_POLL_INTERVAL_MS = 1000;
@@ -113,47 +118,71 @@ function waitForNextPoll(): Promise<void> {
   return new Promise(resolve => window.setTimeout(resolve, PROGRESS_POLL_INTERVAL_MS));
 }
 
-async function followDownload(app: JupyterFrontEnd, taskID: string): Promise<ITaskFilesDownload> {
-  const progressText = new Widget();
-  const progressDialog = new Dialog({
-    title: 'Downloading task files',
-    body: progressText,
-    buttons: [Dialog.okButton({ label: 'Hide' })],
-    hasClose: false
-  });
-  let progressDialogLaunched = false;
-
-  try {
-    for (;;) {
-      const response = await requestJupyter(app, `task-files/${taskID}`, { method: 'GET' });
-      const download: ITaskFilesDownload = await response.json();
-      if (download.state !== 'running') {
-        return download;
-      }
-      progressText.node.textContent = describeProgress(download);
-      const hasBytesToReport = download.bytesWritten > 0;
-      if (hasBytesToReport && !progressDialogLaunched) {
-        progressDialogLaunched = true;
-        void progressDialog.launch();
-      }
-      await waitForNextPoll();
+async function pollDownload(
+  app: JupyterFrontEnd,
+  taskID: string,
+  progressText: HTMLElement
+): Promise<ITaskFilesDownload> {
+  for (;;) {
+    const response = await requestJupyter(app, `task-files/${taskID}`, { method: 'GET' });
+    const download: ITaskFilesDownload = await response.json();
+    if (download.state !== 'running') {
+      return download;
     }
-  } finally {
-    progressDialog.dispose();
+    progressText.textContent = describeProgress(download);
+    await waitForNextPoll();
   }
 }
 
-async function showDownloadResult(download: ITaskFilesDownload): Promise<void> {
+function describeDownloadResult(download: ITaskFilesDownload): IDownloadResult {
   if (download.state === 'failed') {
-    await showMessage('Download failed', download.error || 'The download stopped.');
-    return;
+    return { title: 'Download failed', body: download.error || 'The download stopped.' };
   }
   if (download.files.length === 0) {
-    await showMessage('No files', 'This task has no files that you may download now.');
-    return;
+    return { title: 'No files', body: 'This task has no files that you may download now.' };
   }
   const fileList = download.files.join('\n');
-  await showMessage('Download complete', `Saved to ${download.folder}/:\n\n${fileList}`);
+  return { title: 'Download complete', body: `Saved to ${download.folder}/:\n\n${fileList}` };
+}
+
+async function followDownload(app: JupyterFrontEnd, fileBrowser: FileBrowser, taskID: string): Promise<void> {
+  const progressBar = document.createElement('progress');
+  progressBar.style.width = '100%';
+  const progressText = document.createElement('div');
+  progressText.style.whiteSpace = 'pre-wrap';
+  progressText.style.marginTop = '8px';
+  progressText.textContent = 'Starting...';
+  const body = new Widget();
+  body.node.style.minWidth = '320px';
+  body.node.appendChild(progressBar);
+  body.node.appendChild(progressText);
+  const progressDialog = new Dialog({
+    title: 'Download task files',
+    body,
+    buttons: [Dialog.okButton({ label: 'Close' })],
+    hasClose: false
+  });
+  let dialogIsOpen = true;
+  const dialogClosed = progressDialog.launch().then(() => {
+    dialogIsOpen = false;
+  });
+
+  let download: ITaskFilesDownload;
+  try {
+    download = await pollDownload(app, taskID, progressText);
+  } catch (err) {
+    progressDialog.reject();
+    throw err;
+  }
+  await fileBrowser.model.refresh();
+  const result = describeDownloadResult(download);
+  if (!dialogIsOpen) {
+    await showMessage(result.title, result.body);
+    return;
+  }
+  progressBar.remove();
+  progressText.textContent = `${result.title}\n\n${result.body}`;
+  await dialogClosed;
 }
 
 async function downloadTaskFiles(app: JupyterFrontEnd, fileBrowser: FileBrowser): Promise<void> {
@@ -179,9 +208,7 @@ async function downloadTaskFiles(app: JupyterFrontEnd, fileBrowser: FileBrowser)
     return;
   }
 
-  const download = await followDownload(app, taskID);
-  await fileBrowser.model.refresh();
-  await showDownloadResult(download);
+  await followDownload(app, fileBrowser, taskID);
 }
 
 function findSelectedZipPath(fileBrowser: FileBrowser): string | null {
