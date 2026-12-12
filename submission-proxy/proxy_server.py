@@ -234,6 +234,15 @@ class CancelSubmissionHandler(CorsHandler):
         self.write(json.dumps({"cancelled": had_running}))
 
 
+class SubmissionStatusHandler(CorsHandler):
+    """Tell whether a submission is in flight, so every open tab can show the wait screen."""
+
+    def get(self) -> None:
+        running = _current is not None and not _current.task.done()
+        self.set_header("Content-Type", "application/json")
+        self.write(json.dumps({"running": running}))
+
+
 class GenericProxyHandler(CorsHandler):
     """Catch-all proxy for every non-health route.
 
@@ -741,6 +750,7 @@ def make_app() -> web.Application:
         [
             (r"/health", HealthHandler),
             (r"/cancel-submission", CancelSubmissionHandler),
+            (r"/submission-status", SubmissionStatusHandler),
             (r"/(.*)", GenericProxyHandler),
         ],
         max_body_size=MAX_BODY_BYTES,

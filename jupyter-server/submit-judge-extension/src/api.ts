@@ -18,6 +18,7 @@ export interface IJudgeConfig {
 export interface ITask {
   id: number;
   title: string;
+  canSubmitLocallyDuringCompetition?: boolean;
 }
 
 /**
@@ -85,6 +86,22 @@ export async function fetchTasks(
   }
 
   return await response.json();
+}
+
+/**
+ * Tell whether the proxy runs a submission now
+ */
+export async function fetchSubmissionRunning(proxyUrl: string): Promise<boolean> {
+  const response = await fetch(`${proxyUrl}/submission-status`, {
+    method: 'GET'
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to fetch the submission status: ${response.statusText}`);
+  }
+
+  const submissionStatus = await response.json();
+  return submissionStatus.running;
 }
 
 /**

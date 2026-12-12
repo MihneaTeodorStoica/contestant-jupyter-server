@@ -55,7 +55,24 @@ export class SubmissionDialogWidget extends Widget {
     });
 
     taskSection.appendChild(this.taskSelect);
+
+    const directSubmitHint = document.createElement('p');
+    directSubmitHint.className = 'jp-SubmitDialog-note';
+    directSubmitHint.textContent =
+      'This task also takes submissions on Nitro Judge directly. A submission there keeps your kernels.';
+    directSubmitHint.hidden = true;
+    taskSection.appendChild(directSubmitHint);
+    this.taskSelect.onchange = () => {
+      const selectedTask = tasks.find(task => task.id.toString() === this.taskSelect.value);
+      directSubmitHint.hidden = !selectedTask?.canSubmitLocallyDuringCompetition;
+    };
     form.appendChild(taskSection);
+
+    const kernelWarning = document.createElement('p');
+    kernelWarning.className = 'jp-SubmitDialog-note';
+    kernelWarning.textContent =
+      'When the task checks submissions on this machine, a submit shuts down all your kernels: running cells stop, and every variable is lost.';
+    form.appendChild(kernelWarning);
 
     // Source code file
     const sourceSection = this.createSection('Source Code File *');
@@ -106,6 +123,11 @@ export class SubmissionDialogWidget extends Widget {
         font-weight: 500;
         margin-bottom: 8px;
         color: var(--jp-ui-font-color1);
+      }
+      .jp-SubmitDialog-note {
+        margin: 8px 0 20px;
+        max-width: 420px;
+        color: var(--jp-ui-font-color2);
       }
       .jp-SubmitDialog-select,
       .jp-SubmitDialog-input,
