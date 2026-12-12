@@ -37,7 +37,7 @@ if [[ ! "$PROXY_HOST" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "Resolved to IP: $PROXY_IP"
 
     # Pin the proxy hostname to its resolved IP in /etc/hosts so later lookups
-    # (e.g. nitro-cli using NITRO_API_BASE_URL) are satisfied locally via NSS
+    # (the Jupyter server's calls to the proxy) are satisfied locally via NSS
     # "files" instead of a live DNS query. This lets us block DNS outright
     # below, closing off DNS tunneling/exfiltration as an escape hatch.
     # Note: /etc/hosts is a bind-mounted file in Docker, so `sed -i` (which

@@ -23,9 +23,6 @@ notebook==7.5.5
 notebook_shim==0.2.4
 widgetsnbextension==4.0.15
 
-# CLI
-nitro-ai-judge-cli==1.8.2
-
 # Submission serialisation — contestants use this to cloudpickle their model
 cloudpickle==3.1.2
 
