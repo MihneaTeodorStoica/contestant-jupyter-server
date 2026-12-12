@@ -107,6 +107,14 @@ class TaskFilesHandler(JupyterHandler):
         except Exception as e:
             download.state = 'failed'
             download.error = f'The download stopped: {e}'
+        finally:
+            cls._remove_empty_folder(folder)
+
+    @staticmethod
+    def _remove_empty_folder(folder):
+        folder_has_entries = any(folder.iterdir())
+        if not folder_has_entries:
+            folder.rmdir()
 
     @classmethod
     async def _fetch_categories(cls, task_id, proxy_url, proxy_headers):
