@@ -378,7 +378,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     addTaskFileCommands(app, defaultFileBrowser);
     const submitButton = new CommandToolbarButton({
       commands: app.commands,
-      id: 'submit-judge:submit'
+      id: 'submit-judge:submit',
+      label: 'Submit'
     });
     defaultFileBrowser.toolbar.addItem('submit-to-judge', submitButton);
     addSubmitButtonStyle();
