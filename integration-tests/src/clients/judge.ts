@@ -95,7 +95,6 @@ export class JudgeClient {
       submissionLimit: 50,
       finalSubmissionLimit: 5,
       publishTestDataDuringCompetition: 'false',
-      canSubmitLocallyDuringCompetition: 'false',
       taskType: 'hackathon',
       settings: { baseline: 0 },
       subtasks: [
