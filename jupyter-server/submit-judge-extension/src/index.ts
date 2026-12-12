@@ -252,7 +252,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
               }
 
               // Build success message with optional prejudging script output
-              let successMessage = `Submission successful! ${response.id ? 'ID: ' + response.id : ''}`;
+              let successMessage = `Submission successful! ${response.submissionID ? 'ID: ' + response.submissionID : ''}`;
               if (response.prejudgingScriptOutput) {
                 successMessage += '\n\nPrejudging Script Output:\n\n' + response.prejudgingScriptOutput;
               }
