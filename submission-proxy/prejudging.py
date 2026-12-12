@@ -127,10 +127,6 @@ class Prejudger:
         path SIGKILLs every entry to unblock the executor thread; pass
         ``None`` if cancellation isn't needed.
         """
-        reset_failure = await self._reset_jupyter_state(jupyter)
-        if reset_failure is not None:
-            return reset_failure
-
         # Downloads run on Tornado's AsyncHTTPClient so cancellation
         # propagates to the socket — no thread-pool exhaustion when a
         # contestant cancels and re-submits repeatedly.
@@ -138,6 +134,10 @@ class Prejudger:
         if scripts.scorer_path is None:
             logger.info("No scorer for task %s; passing submission through", task.task_id)
             return PrejudgingResult.passthrough()
+
+        reset_failure = await self._reset_jupyter_state(jupyter)
+        if reset_failure is not None:
+            return reset_failure
 
         test_data = await self._cache.get(task, self._settings.test_data_filename)
         train_data = await self._cache.get(task, self._settings.train_data_filename)
