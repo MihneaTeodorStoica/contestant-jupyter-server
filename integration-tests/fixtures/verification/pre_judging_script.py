@@ -26,5 +26,5 @@ _ = exchange(b"")
 EXPECTED_SCORE = 42
 
 pd.DataFrame(
-    [{"subtaskID": 0, "datapointID": 0, "answer": EXPECTED_SCORE}]
+    [{"subtaskID": 1, "datapointID": 0, "answer": EXPECTED_SCORE}]
 ).to_csv("submission.csv", index=False)
