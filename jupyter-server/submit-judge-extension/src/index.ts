@@ -12,7 +12,7 @@ import {
 import { INotebookTracker } from '@jupyterlab/notebook';
 import { LabIcon } from '@jupyterlab/ui-components';
 import { CommandToolbarButton, Dialog, showDialog } from '@jupyterlab/apputils';
-import { IFileBrowserFactory } from '@jupyterlab/filebrowser';
+import { IDefaultFileBrowser, IFileBrowserFactory } from '@jupyterlab/filebrowser';
 
 import { cancelSubmission, fetchConfig, fetchTasks, submitToJudge } from './api';
 import { SubmissionDialogWidget } from './dialog';
@@ -59,8 +59,13 @@ const plugin: JupyterFrontEndPlugin<void> = {
   id: 'submit-judge-extension:plugin',
   description: 'A minimal JupyterLab extension with a toolbar button',
   autoStart: true,
-  requires: [INotebookTracker, IFileBrowserFactory],
-  activate: (app: JupyterFrontEnd, notebookTracker: INotebookTracker, fileBrowserFactory: IFileBrowserFactory) => {
+  requires: [INotebookTracker, IFileBrowserFactory, IDefaultFileBrowser],
+  activate: (
+    app: JupyterFrontEnd,
+    notebookTracker: INotebookTracker,
+    fileBrowserFactory: IFileBrowserFactory,
+    defaultFileBrowser: IDefaultFileBrowser
+  ) => {
     console.log('JupyterLab extension submit-judge-extension is activated!');
 
     // Register the command
@@ -395,22 +400,18 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     console.log('Convert to Python command registered');
 
-    // Add buttons to notebook toolbar
-    notebookTracker.widgetAdded.connect((_sender, panel) => {
-      // Add submit button
-      const submitButton = new CommandToolbarButton({
-        commands: app.commands,
-        id: 'submit-judge:submit'
-      });
-      panel.toolbar.insertAfter('cellType', 'submit-to-judge', submitButton);
+    const submitButton = new CommandToolbarButton({
+      commands: app.commands,
+      id: 'submit-judge:submit'
+    });
+    defaultFileBrowser.toolbar.addItem('submit-to-judge', submitButton);
 
+    notebookTracker.widgetAdded.connect((_sender, panel) => {
       const convertButton = new CommandToolbarButton({
         commands: app.commands,
         id: 'submit-judge:convert-to-py'
       });
-      panel.toolbar.insertAfter('submit-to-judge', 'convert-to-py', convertButton);
-
-      console.log('Submit to Judge and Convert to Python buttons added to notebook toolbar');
+      panel.toolbar.insertAfter('cellType', 'convert-to-py', convertButton);
     });
   }
 };
