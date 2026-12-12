@@ -235,8 +235,6 @@ class CancelSubmissionHandler(CorsHandler):
 
 
 class SubmissionStatusHandler(CorsHandler):
-    """Tell whether a submission is in flight, so every open tab can show the wait screen."""
-
     def get(self) -> None:
         running = _current is not None and not _current.task.done()
         self.set_header("Content-Type", "application/json")

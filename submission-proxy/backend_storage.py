@@ -43,8 +43,6 @@ _last_request_finished_at: dict[str, float] = {}
 
 
 class TaskFileRefusedError(Exception):
-    """The backend answered a task-file read with an error status other than 404."""
-
     def __init__(self, status: int, body: bytes, content_type: str) -> None:
         super().__init__(f"The judge refused a task-file read with HTTP {status}")
         self.status = status

@@ -1,7 +1,3 @@
-/**
- * Wait screen that covers JupyterLab while the proxy runs a submission
- */
-
 import { JupyterFrontEnd } from '@jupyterlab/application';
 
 import { cancelSubmission, fetchConfig, fetchSubmissionRunning, IJudgeConfig } from './api';
@@ -20,9 +16,6 @@ export class SubmissionWaitOverlay {
     document.body.appendChild(this.node);
   }
 
-  /**
-   * Start to follow the proxy's submission state in this tab
-   */
   start(): void {
     window.setInterval(() => {
       void this.refresh();
@@ -30,9 +23,6 @@ export class SubmissionWaitOverlay {
     void this.refresh();
   }
 
-  /**
-   * Keep the wait screen up while this tab's own submit request runs, and return its result
-   */
   async coverWhile<T>(submit: () => Promise<T>): Promise<T> {
     this.ownSubmitRuns = true;
     this.node.style.display = 'flex';

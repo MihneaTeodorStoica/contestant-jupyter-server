@@ -88,9 +88,6 @@ export async function fetchTasks(
   return await response.json();
 }
 
-/**
- * Tell whether the proxy runs a submission now
- */
 export async function fetchSubmissionRunning(proxyUrl: string): Promise<boolean> {
   const response = await fetch(`${proxyUrl}/submission-status`, {
     method: 'GET'
