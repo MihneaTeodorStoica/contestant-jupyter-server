@@ -55,17 +55,6 @@ export class SubmissionDialogWidget extends Widget {
     });
 
     taskSection.appendChild(this.taskSelect);
-
-    const directSubmitHint = document.createElement('p');
-    directSubmitHint.className = 'jp-SubmitDialog-note';
-    directSubmitHint.textContent =
-      'This task also takes submissions on Nitro Judge directly. A submission there keeps your kernels.';
-    directSubmitHint.hidden = true;
-    taskSection.appendChild(directSubmitHint);
-    this.taskSelect.onchange = () => {
-      const selectedTask = tasks.find(task => task.id.toString() === this.taskSelect.value);
-      directSubmitHint.hidden = !selectedTask?.canSubmitLocallyDuringCompetition;
-    };
     form.appendChild(taskSection);
 
     const kernelWarning = document.createElement('p');

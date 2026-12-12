@@ -18,7 +18,6 @@ export interface IJudgeConfig {
 export interface ITask {
   id: number;
   title: string;
-  canSubmitLocallyDuringCompetition?: boolean;
 }
 
 /**
