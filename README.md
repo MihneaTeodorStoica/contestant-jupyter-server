@@ -182,4 +182,11 @@ docker compose down
   contestant journey (see [its README](integration-tests/README.md)).
 - [build-and-push.sh](build-and-push.sh) — packages both images for a specific
   organization + competition and pushes them to a registry. You only need
-  this when deploying, not for local use.
+  this when deploying, not for local use. It downloads the competition's
+  Python packages from the judge's public bucket, the file
+  `<organization>/<competition>/requirements` that the judge writes from the
+  Environment section of the Technical Setup tab. It writes them to both
+  `requirements_contestant.txt` files, replacing what is there. It stops when
+  the competition has no environment. The bucket is production by default.
+  For the demo judge, run it with
+  `PUBLIC_S3_DOMAIN_URL=https://s3-staging-public.nitro-ai.org`.

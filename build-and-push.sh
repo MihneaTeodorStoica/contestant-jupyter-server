@@ -6,11 +6,30 @@ set -e
 if [ "$#" -ne 2 ]; then
     echo "Usage: $0 <organization_slug> <competition_slug>"
     echo "Example: $0 acme-corp ml-challenge-2024"
+    echo "Set PUBLIC_S3_DOMAIN_URL to read the requirements from another judge (default: https://s3-production-public.nitro-ai.org)."
     exit 1
 fi
 
 ORGANIZATION=$1
 COMPETITION=$2
+PUBLIC_S3_DOMAIN_URL="${PUBLIC_S3_DOMAIN_URL:-https://s3-production-public.nitro-ai.org}"
+REQUIREMENTS_URL="${PUBLIC_S3_DOMAIN_URL}/${ORGANIZATION}/${COMPETITION}/requirements"
+
+echo "Downloading the competition's requirements from ${REQUIREMENTS_URL}..."
+REQUIREMENTS_FILE=$(mktemp)
+trap 'rm -f "${REQUIREMENTS_FILE}"' EXIT
+REQUIREMENTS_STATUS=$(curl -sS -o "${REQUIREMENTS_FILE}" -w '%{http_code}' "${REQUIREMENTS_URL}")
+if [ "${REQUIREMENTS_STATUS}" = "404" ]; then
+    echo "The competition ${ORGANIZATION}/${COMPETITION} has no environment on the judge. Set it in the Environment section of the Technical Setup tab."
+    exit 1
+fi
+if [ "${REQUIREMENTS_STATUS}" != "200" ]; then
+    echo "${REQUIREMENTS_URL} answered ${REQUIREMENTS_STATUS}."
+    exit 1
+fi
+cp "${REQUIREMENTS_FILE}" jupyter-server/requirements_contestant.txt
+cp "${REQUIREMENTS_FILE}" submission-proxy/requirements_contestant.txt
+echo ""
 
 # Construct tag suffix
 TAG_SUFFIX="latest"
