@@ -305,15 +305,6 @@ const plugin: JupyterFrontEndPlugin<void> = {
       label: 'Convert to .py',
       caption: 'Convert current notebook to Python file',
       icon: convertIcon,
-      isVisible: () => {
-        // Only show for .ipynb files
-        const current = notebookTracker.currentWidget;
-        if (!current) {
-          return false;
-        }
-        const path = current.context.path;
-        return path.toLowerCase().endsWith('.ipynb');
-      },
       execute: async () => {
         const current = notebookTracker.currentWidget;
         if (!current) {
@@ -413,29 +404,11 @@ const plugin: JupyterFrontEndPlugin<void> = {
       });
       panel.toolbar.insertAfter('cellType', 'submit-to-judge', submitButton);
 
-      // Add convert button (only visible for .ipynb files)
       const convertButton = new CommandToolbarButton({
         commands: app.commands,
         id: 'submit-judge:convert-to-py'
       });
       panel.toolbar.insertAfter('submit-to-judge', 'convert-to-py', convertButton);
-
-      // Update button visibility based on file type
-      const updateConvertButtonVisibility = () => {
-        const path = panel.context.path;
-        const isNotebook = path.toLowerCase().endsWith('.ipynb');
-        if (isNotebook) {
-          convertButton.show();
-        } else {
-          convertButton.hide();
-        }
-      };
-
-      // Initial visibility check
-      updateConvertButtonVisibility();
-
-      // Update visibility when path changes
-      panel.context.pathChanged.connect(updateConvertButtonVisibility);
 
       console.log('Submit to Judge and Convert to Python buttons added to notebook toolbar');
     });
