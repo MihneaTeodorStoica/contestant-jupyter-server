@@ -22,12 +22,18 @@ Environment variables:
 - ``PROXY_PREJUDGING_TIMEOUT_S`` — wall-clock timeout for a single
   prejudging script run (default ``120``).
 - ``SESSION_WHITELIST_BYPASS_KEY_FILE`` /
-  ``SESSION_WHITELIST_BYPASS_KEY`` — bypass key forwarded as the
-  ``X-Session-Whitelist-Bypass-Key`` header. Also used to elevate task-file
-  reads (test_data, pre_judging_script) during a live competition.
+  ``SESSION_WHITELIST_BYPASS_KEY``: bypass key sent as the
+  ``X-Session-Whitelist-Bypass-Key`` header on the proxy's own task-file
+  reads (test_data, train_data, pre_judging_script) only. Forwarded requests
+  never carry it.
+
+Forwarded requests carry the contestant's device ID in ``x-nitro-device-id``,
+read from the judge's ``Device`` cookie. A client-sent ``x-nitro-device-id``
+is dropped.
 """
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -41,6 +47,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
+from urllib.parse import unquote, urlparse
 
 from tornado import httpclient, ioloop, web
 
@@ -74,6 +81,10 @@ _PROXY_CONNECT_TIMEOUT_S = 20.0
 
 SUBMIT_TASK_PATH_RE = re.compile(r"/task/([^/]+)/submit")
 
+DEVICE_COOKIE_NAME = "Device"
+DEVICE_ID_HEADER = "x-nitro-device-id"
+ANTI_CHEAT_STATUSES = (480, 481, 483)
+
 
 class AppState:
     """Process-wide singletons configured at startup.
@@ -85,7 +96,6 @@ class AppState:
 
     cache: Optional[TaskFileCache] = None
     prejudger: Optional[Prejudger] = None
-    session_bypass_key: Optional[str] = None
 
 
 # ============================================================================
@@ -434,16 +444,10 @@ class GenericProxyHandler(CorsHandler):
             task_id=task_id,
         )
 
-        try:
-            access_token = await jupyter.fetch_judge_access_token()
-        except Exception as e:
-            raise _SubmitPreparationError(f"Could not get the judge token from Jupyter: {e}")
-
         result = await AppState.prejudger.run(
             output_content,
             task,
             jupyter,
-            auth_headers=self._build_backend_auth_headers(access_token),
             live_popens=live_popens,
         )
 
@@ -519,26 +523,26 @@ class GenericProxyHandler(CorsHandler):
         jupyter_base_url = os.environ.get("JUPYTER_BASE_URL", "")
         return from_request_headers(jupyter_base_url, self.request.headers)
 
-    def _build_backend_auth_headers(self, access_token: str) -> dict:
-        headers: dict = {"Authorization": f"Bearer {access_token}"}
-        for name, value in self.request.headers.get_all():
-            if name.lower() == "cookie":
-                headers[name] = value
-        return headers
-
     def _build_forwarding_headers(self, content_type: Optional[str], access_token: Optional[str]) -> dict:
         headers = {}
         for name, value in self.request.headers.get_all():
-            if name.lower() in ("host", "content-length"):
+            if name.lower() in ("host", "content-length", DEVICE_ID_HEADER):
                 continue
             headers[name] = value
         if content_type:
             headers["Content-Type"] = content_type
         if access_token:
             headers["Authorization"] = f"Bearer {access_token}"
-        if AppState.session_bypass_key:
-            headers["X-Session-Whitelist-Bypass-Key"] = AppState.session_bypass_key
+        device_id = self._read_device_id()
+        if device_id:
+            headers[DEVICE_ID_HEADER] = device_id
         return headers
+
+    def _read_device_id(self) -> Optional[str]:
+        device_cookie = self.get_cookie(DEVICE_COOKIE_NAME)
+        if device_cookie is None:
+            return None
+        return _decode_device_cookie(device_cookie)
 
     def _relay_response(
         self,
@@ -556,6 +560,12 @@ class GenericProxyHandler(CorsHandler):
             self.write(body)
 
     def _relay_error(self, exc: httpclient.HTTPError, inject_script_output: str) -> None:
+        if exc.code in ANTI_CHEAT_STATUSES:
+            judge_body = exc.response.body if exc.response else b""
+            logger.warning("Judge refused the request for anti-cheat (%s): %r", exc.code, judge_body)
+            self._write_json_error(exc.code, _build_anti_cheat_message(), inject_script_output)
+            return
+
         self.set_status(exc.code if exc.code else 500)
 
         if exc.response and exc.response.body:
@@ -609,6 +619,27 @@ class _SubmitPreparationError(Exception):
         super().__init__(message)
         self.message = message
         self.script_output = script_output
+
+
+def _decode_device_cookie(device_cookie: str) -> Optional[str]:
+    cookie_base64 = unquote(device_cookie)
+    try:
+        cookie_json = base64.b64decode(cookie_base64, validate=True).decode("utf-8")
+        device_id = json.loads(cookie_json)
+    except ValueError:
+        return None
+    if not isinstance(device_id, str):
+        return None
+    return device_id
+
+
+def _build_anti_cheat_message() -> str:
+    judge_url = urlparse(os.environ.get("JUDGE_BASE_URL", ""))
+    judge_origin = f"{judge_url.scheme}://{judge_url.netloc}"
+    return (
+        f"Nitro Judge refused this request because of its anti-cheat checks. Open {judge_origin} "
+        "in this browser, follow the steps there, then reload this page."
+    )
 
 
 def _log_submission_preview(body: bytes, task_id: str, head: int = 600, tail: int = 600) -> None:
@@ -726,12 +757,13 @@ def _build_app_state() -> AppState:
     _sweep_stale_prejudging_tempdirs()
     cache_root = Path(os.environ.get("PROXY_CACHE_ROOT", str(DEFAULT_CACHE_ROOT)))
     bypass_cache = os.environ.get("PROXY_DISABLE_CACHE", "1").lower() in ("1", "true", "yes")
-    AppState.session_bypass_key = load_secret(
+    session_bypass_key = load_secret(
         "SESSION_WHITELIST_BYPASS_KEY_FILE", "SESSION_WHITELIST_BYPASS_KEY"
     )
+    logger.info("Session bypass key loaded: %s", "yes" if session_bypass_key else "no")
     store = BackendTaskFileStore(
         judge_base_url=os.environ.get("JUDGE_BASE_URL", ""),
-        bypass_key=AppState.session_bypass_key,
+        bypass_key=session_bypass_key,
     )
     AppState.cache = TaskFileCache(
         root=cache_root,
@@ -777,7 +809,6 @@ def main() -> None:
     logger.info("Organization: %s", os.environ.get("ORGANIZATION_SLUG"))
     logger.info("Competition: %s", os.environ.get("COMPETITION_SLUG"))
     logger.info("Cache root: %s", os.environ.get("PROXY_CACHE_ROOT", str(DEFAULT_CACHE_ROOT)))
-    logger.info("Session bypass key loaded: %s", "yes" if AppState.session_bypass_key else "no")
 
     ioloop.IOLoop.current().start()
 

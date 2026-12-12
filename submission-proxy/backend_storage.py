@@ -3,10 +3,9 @@
 Replaces the previous direct-S3 download path. Files are pulled from the
 competition backend's task-file endpoint
 (``GET /organization/.../competition/.../task/.../file?filecategory=...``)
-authenticated as the contestant (auth headers passed through) plus the
-session-whitelist bypass key, which the backend treats as a
-privilege-escalation key for ``test_data`` and ``pre_judging_script`` while
-the competition is live.
+with the session-whitelist bypass key alone, without the contestant's token.
+The backend lets that key read ``test_data``, ``train_data`` and
+``pre_judging_script`` of its own competition while the competition is live.
 
 Downloads run on Tornado's ``AsyncHTTPClient`` so that asyncio cancellation
 propagates to the underlying socket: when a submission is cancelled, the
@@ -20,7 +19,7 @@ import os
 import tempfile
 import time
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Optional
 from urllib.parse import quote, urlencode, urlparse
 
 from tornado import httpclient
@@ -57,7 +56,6 @@ class BackendTaskFileStore:
         task_id: str,
         file_category: str,
         destination: Path,
-        auth_headers: Optional[Mapping[str, str]] = None,
     ) -> None:
         """Download the file with ``file_category`` to ``destination`` atomically.
 
@@ -72,9 +70,6 @@ class BackendTaskFileStore:
         """
         url = self._build_url(org_slug, comp_slug, task_id, file_category)
         headers: dict = {"User-Agent": _USER_AGENT}
-        if auth_headers:
-            for name, value in auth_headers.items():
-                headers[name] = value
         if self._bypass_key:
             headers[_BYPASS_KEY_HEADER] = self._bypass_key
 

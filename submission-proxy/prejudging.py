@@ -12,7 +12,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Optional
 
 import sandbox
 import vram
@@ -68,14 +68,8 @@ class TaskScriptResolver:
         self._cache = cache
         self._settings = settings
 
-    async def resolve(
-        self,
-        task: TaskContext,
-        auth_headers: Optional[Mapping[str, str]] = None,
-    ) -> TaskScripts:
-        scorer = await self._cache.get(
-            task, self._settings.prejudging_script_filename, auth_headers=auth_headers,
-        )
+    async def resolve(self, task: TaskContext) -> TaskScripts:
+        scorer = await self._cache.get(task, self._settings.prejudging_script_filename)
         return TaskScripts(scorer_path=scorer)
 
 
@@ -124,7 +118,6 @@ class Prejudger:
         contestant_output: bytes,
         task: TaskContext,
         jupyter: Optional[JupyterClient],
-        auth_headers: Optional[Mapping[str, str]] = None,
         live_popens: Optional[list[subprocess.Popen]] = None,
     ) -> PrejudgingResult:
         """Run prejudging.
@@ -141,17 +134,13 @@ class Prejudger:
         # Downloads run on Tornado's AsyncHTTPClient so cancellation
         # propagates to the socket — no thread-pool exhaustion when a
         # contestant cancels and re-submits repeatedly.
-        scripts = await self._resolver.resolve(task, auth_headers=auth_headers)
+        scripts = await self._resolver.resolve(task)
         if scripts.scorer_path is None:
             logger.info("No scorer for task %s; passing submission through", task.task_id)
             return PrejudgingResult.passthrough()
 
-        test_data = await self._cache.get(
-            task, self._settings.test_data_filename, auth_headers=auth_headers,
-        )
-        train_data = await self._cache.get(
-            task, self._settings.train_data_filename, auth_headers=auth_headers,
-        )
+        test_data = await self._cache.get(task, self._settings.test_data_filename)
+        train_data = await self._cache.get(task, self._settings.train_data_filename)
 
         # The scorer subprocess is genuinely blocking, but its cancellation
         # path SIGKILLs the Popen via ``live_popens`` so the executor thread
