@@ -13,7 +13,7 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Optional
 
 from backend_storage import BackendTaskFileStore
 
@@ -43,12 +43,7 @@ class TaskFileCache:
     def path_for(self, ctx: TaskContext, filename: str) -> Path:
         return self._root / ctx.task_id / filename
 
-    async def get(
-        self,
-        ctx: TaskContext,
-        filename: str,
-        auth_headers: Optional[Mapping[str, str]] = None,
-    ) -> Optional[Path]:
+    async def get(self, ctx: TaskContext, filename: str) -> Optional[Path]:
         final = self.path_for(ctx, filename)
 
         if final.exists():
@@ -67,7 +62,6 @@ class TaskFileCache:
                 ctx.task_id,
                 filename,
                 final,
-                auth_headers=auth_headers,
             )
         except FileNotFoundError:
             logger.info("Task file not present in backend: %s/%s/%s/%s",
