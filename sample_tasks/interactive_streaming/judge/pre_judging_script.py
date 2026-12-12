@@ -13,7 +13,7 @@ Convention (documented for contestants):
 * No reward channel — the actual value sent on the next round is itself the
   feedback signal.
 
-Submission rows are ``(subtaskID=0, datapointID=t+1, answer=prediction)``,
+Submission rows are ``(subtaskID=1, datapointID=t+1, answer=prediction)``,
 one per predicted timestep.
 """
 
@@ -40,6 +40,6 @@ for t, actual in enumerate(values[:-1]):    # last timestep has no t+1 to predic
     predictions.append((t + 1, float(pred[0])))
 
 pd.DataFrame(
-    [(0, dp_id, answer) for dp_id, answer in predictions],
+    [(1, dp_id, answer) for dp_id, answer in predictions],
     columns=["subtaskID", "datapointID", "answer"],
 ).to_csv("submission.csv", index=False)
