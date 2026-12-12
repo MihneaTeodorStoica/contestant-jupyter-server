@@ -20,6 +20,9 @@ c.OAuthIdentityProvider.oauth_base_url = os.environ.get('PROXY_URL', '')
 # The submission proxy calls Jupyter under another Host, which the default host-based cookie name would not match
 c.OAuthIdentityProvider.cookie_name = 'jupyter_login'
 
+# workaround: Jupyter gets plain HTTP from Traefik, which ends TLS, so it would never add Secure by itself
+c.OAuthIdentityProvider.secure_cookie = True
+
 # Optional: Configure token expiry buffer (default: 60 seconds)
 c.OAuthIdentityProvider.token_expiry_buffer_seconds = int(
     os.environ.get('OAUTH_TOKEN_EXPIRY_BUFFER', '60')
