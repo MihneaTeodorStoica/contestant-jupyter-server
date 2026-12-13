@@ -30,8 +30,6 @@ services:
     ports:
       - "9000:9000"
     env_file: ./submission-proxy/.env
-    secrets:
-      - session_whitelist_bypass_key
     networks:
       - nitronet
     # nsjail needs SYS_ADMIN to set up its mount/user/pid/etc. namespaces.
@@ -56,6 +54,3 @@ networks:
   nitronet:
     name: nitro_net
     external: true
-secrets:
-  session_whitelist_bypass_key:
-    file: ./secrets/session_whitelist_bypass_key

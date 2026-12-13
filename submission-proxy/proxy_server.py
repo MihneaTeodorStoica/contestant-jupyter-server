@@ -21,11 +21,11 @@ Environment variables:
   ``/var/cache/proxy``).
 - ``PROXY_PREJUDGING_TIMEOUT_S`` — wall-clock timeout for a single
   prejudging script run (default ``300``).
-- ``SESSION_WHITELIST_BYPASS_KEY_FILE`` /
-  ``SESSION_WHITELIST_BYPASS_KEY``: bypass key sent as the
+- ``SESSION_WHITELIST_BYPASS_KEY``: bypass key sent as the
   ``X-Session-Whitelist-Bypass-Key`` header on the proxy's own task-file
   reads (test_data, train_data, pre_judging_script) only. Forwarded requests
-  never carry it.
+  never carry it. The scorer and the sandbox run without capabilities, so
+  neither can read it from the proxy's ``/proc/<pid>/environ``.
 
 Forwarded requests carry the contestant's device ID in ``x-nitro-device-id``,
 read from the judge's ``Device`` cookie. A client-sent ``x-nitro-device-id``
@@ -55,7 +55,6 @@ import multipart
 from backend_storage import BackendTaskFileStore, TaskFileRefusedError
 from jupyter_client import JupyterClient, from_request_headers
 from prejudging import Prejudger, PrejudgingResult, PrejudgingSettings, TaskScriptResolver
-from secrets_loader import load_secret
 from task_files import TaskContext, TaskFileCache
 
 logging.basicConfig(
@@ -841,9 +840,7 @@ def _build_app_state() -> AppState:
     _sweep_stale_prejudging_tempdirs()
     cache_root = Path(os.environ.get("PROXY_CACHE_ROOT", str(DEFAULT_CACHE_ROOT)))
     bypass_cache = os.environ.get("PROXY_DISABLE_CACHE", "1").lower() in ("1", "true", "yes")
-    session_bypass_key = load_secret(
-        "SESSION_WHITELIST_BYPASS_KEY_FILE", "SESSION_WHITELIST_BYPASS_KEY"
-    )
+    session_bypass_key = os.environ.get("SESSION_WHITELIST_BYPASS_KEY", "")
     logger.info("Session bypass key loaded: %s", "yes" if session_bypass_key else "no")
     store = BackendTaskFileStore(
         judge_base_url=os.environ.get("JUDGE_BASE_URL", ""),
