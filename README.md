@@ -45,23 +45,7 @@ docker network create nitro_net
 
 If the network already exists you'll see an error — that's fine, ignore it.
 
-### b. Create the secret file
-
-Docker Compose expects a secret file to exist before it will start the stack.
-For local use the **contents don't matter** — an empty file is enough:
-
-```bash
-mkdir -p secrets
-touch secrets/session_whitelist_bypass_key
-```
-
-(The proxy sends this key, and nothing else, when it downloads the task's
-`pre_judging_script`, `test_data` and `train_data` for prejudging. During a live
-competition the judge lets only this key read the hidden files. To prejudge
-against a live competition, replace the empty file with the competition's
-committee bot key. Ask whoever runs the backend.)
-
-### c. Copy the templates
+### b. Copy the templates
 
 Both folders ship with `.example` / `.local` / `.remote` templates. Copy
 them into the real filenames:
@@ -102,6 +86,13 @@ COMPETITION_SLUG=COMPETITION_SLUG_HERE
 A **slug** is the URL-friendly name the backend uses for the organization or
 competition — usually visible in the admin URL (e.g. `acme-corp` /
 `ml-challenge-2026`). If you're unsure, ask the competition organizer.
+
+The same file holds `SESSION_WHITELIST_BYPASS_KEY`. For local use, leave it
+empty. The proxy sends this key, and nothing else, when it downloads the task's
+`pre_judging_script`, `test_data` and `train_data` for prejudging. During a live
+competition the judge lets only this key read the hidden files. To prejudge
+against a live competition, set it to the competition's committee bot key. Ask
+whoever runs the backend.
 
 After you change `.env`, restart the stack (see
 [Running the stack](#4-running-the-stack)).
@@ -166,7 +157,6 @@ docker compose down
 | `Missing required environment variables` in proxy logs | One of `JUDGE_BASE_URL`, `ORGANIZATION_SLUG`, `COMPETITION_SLUG`, `JUPYTER_BASE_URL` is missing from [submission-proxy/.env](submission-proxy/.env). |
 | `could not select device driver "nvidia"` | You started with the GPU overlay but don't have the NVIDIA Container Toolkit (or a GPU). Drop the `-f docker-compose.gpu.yml` flag — see [section 4](#4-running-the-stack). |
 | Submissions fail with connection errors | The judge backend at `JUDGE_BASE_URL` isn't reachable from the proxy container. Double-check the URL and that the backend is running. |
-| `failed to create secret … no such file or directory` | The file `secrets/session_whitelist_bypass_key` is missing. See [step 2b](#b-create-the-secret-file) — an empty file is fine. |
 | `Nitro Judge refused this request because of its anti-cheat checks` | The competition uses anti-cheat, and the judge answered 480, 481 or 483. The proxy forwards the device ID from the judge's `Device` cookie, which the browser sends only to HTTPS hosts under `nitro-ai.org`. Open the judge in the same browser, follow its steps, then reload JupyterLab. |
 
 ---

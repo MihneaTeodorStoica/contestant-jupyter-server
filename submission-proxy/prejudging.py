@@ -74,6 +74,14 @@ class TaskScriptResolver:
 
 
 class Prejudger:
+    _DROP_ALL_CAPABILITIES_PREFIX = (
+        "setpriv",
+        "--bounding-set=-all",
+        "--inh-caps=-all",
+        "--no-new-privs",
+        "--",
+    )
+
     def __init__(
         self,
         cache: TaskFileCache,
@@ -304,9 +312,14 @@ class Prejudger:
         stderr_path = bundle.scorer_log_dir / "scorer.stderr.log"
         stdout_file = open(stdout_path, "wb")
         stderr_file = open(stderr_path, "wb")
+        scorer_argv = [
+            *self._DROP_ALL_CAPABILITIES_PREFIX,
+            sys.executable,
+            s.prejudging_script_filename,
+        ]
         try:
             scorer_proc = subprocess.Popen(
-                [sys.executable, s.prejudging_script_filename],
+                scorer_argv,
                 cwd=str(bundle.workdir),
                 stdout=stdout_file,
                 stderr=stderr_file,
