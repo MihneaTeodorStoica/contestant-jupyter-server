@@ -60,6 +60,11 @@ htmlcov/
 .hypothesis/
 
 # Not needed by either production image
+**/node_modules/
+jupyter-server/submit-judge-extension/lib/
+**/*.tsbuildinfo
+**/submit_judge_extension/
+.venv/
 integration-tests/
 sample_tasks/
 

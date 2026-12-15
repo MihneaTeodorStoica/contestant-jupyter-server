@@ -10,8 +10,8 @@ Python 3.11 applications can install the shared scientific/ML runtime or the
 same runtime plus the notebook UI:
 
 ```bash
-pip install nitro-contestant-runtime==1.0.0
-pip install "nitro-contestant-runtime[notebook]==1.0.0"
+pip install .
+pip install ".[notebook]"
 ```
 
 The package contains dependency metadata only; it intentionally installs no
@@ -20,14 +20,21 @@ importable `nitro_contestant_runtime` module.
 The matching Linux/AMD64 fallback containers are:
 
 ```text
-ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.0.0
-ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.0.0
+ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.1.0
+ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.1.0
 ```
 
-`1.0` and `stable` are promoted only after both exact images pass the shared
+`1.1` and `stable` are promoted only after both exact images pass the shared
 runtime, proxy, Jupyter base-path, and cross-image cloudpickle checks.
 
 ## Runtime contract
+
+Based on [Contestant Cloud c018575b](https://gitlab.com/nitronlp/contestant-jupyter-server/-/tree/c018575b5e58142e44cdd0055b75acab8151d135).
+The notebook builds the upstream submission extension. Both images include
+PyTorch, torchvision, torchaudio, Transformers, scikit-learn, CatBoost,
+XGBoost, LightGBM, Optuna, NumPy, pandas, Polars, PyArrow, SciPy,
+statsmodels, OpenCV, spaCy, librosa and the other pins in `pyproject.toml`.
+GPU use also requires a compatible host driver and container configuration.
 
 The notebook keeps the upstream `/home/jovyan` home, `/opt/conda` runtime,
 custom OAuth login, base-path entrypoint, and outbound network isolation. It
@@ -44,8 +51,6 @@ settings are `JUDGE_BASE_URL`, `ORGANIZATION_SLUG`, `COMPETITION_SLUG`, and
 
 ```bash
 docker network create nitro_net
-mkdir -p secrets
-touch secrets/session_whitelist_bypass_key
 cp jupyter-server/.env.example jupyter-server/.env
 cp submission-proxy/.env.remote submission-proxy/.env
 docker compose up --build

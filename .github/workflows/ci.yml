@@ -34,6 +34,6 @@ jobs:
           import importlib.metadata
           import importlib.util
 
-          assert importlib.metadata.version("nitro-contestant-runtime") == "1.0.0"
+          assert importlib.metadata.version("nitro-contestant-runtime") == "1.1.0"
           assert importlib.util.find_spec("nitro_contestant_runtime") is None
           PY

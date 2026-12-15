@@ -19,6 +19,17 @@ BASE_DISTRIBUTIONS = {
     "pandas": "3.0.5",
     "scipy": "1.17.1",
     "scikit-learn": "1.9.0",
+    "catboost": "1.2.10",
+    "xgboost": "3.1.3",
+    "lightgbm": "4.7.0",
+    "imbalanced-learn": "0.14.2",
+    "optuna": "5.1.0",
+    "statsmodels": "0.15.0",
+    "polars": "2.2.0",
+    "pyarrow": "26.0.1",
+    "torchaudio": "2.9.1",
+    "accelerate": "1.16.0",
+    "librosa": "0.11.0",
     "scikit-image": "0.26.0",
     "numba": "0.66.0",
     "matplotlib": "3.11.1",
@@ -46,6 +57,17 @@ BASE_IMPORTS = (
     "pandas",
     "scipy",
     "sklearn",
+    "catboost",
+    "xgboost",
+    "lightgbm",
+    "imblearn",
+    "optuna",
+    "statsmodels.api",
+    "polars",
+    "pyarrow",
+    "torchaudio",
+    "accelerate",
+    "librosa",
     "skimage",
     "numba",
     "matplotlib",
@@ -79,7 +101,7 @@ def check_imports(notebook: bool = False) -> None:
     for module in BASE_IMPORTS:
         importlib.import_module(module)
 
-    assert importlib.metadata.version("nitro-contestant-runtime") == "1.0.0"
+    assert importlib.metadata.version("nitro-contestant-runtime") == "1.1.0"
     assert importlib.util.find_spec("nitro_contestant_runtime") is None
 
     if notebook:
@@ -91,8 +113,7 @@ def check_imports(notebook: bool = False) -> None:
                 "jupyterlab": "4.6.2",
                 "jupyterlab-lsp": "5.3.0",
                 "notebook": "7.6.1",
-                "jupyterlab-nitro-ai-judge": "1.6.2",
-                "nitro-ai-judge-cli": "3.0.2",
+                "nitro-ai-judge-cli": "3.2.0",
             }
         )
         for module in (
@@ -102,7 +123,6 @@ def check_imports(notebook: bool = False) -> None:
             "jupyterlab",
             "jupyterlab_lsp",
             "notebook",
-            "jupyterlab_nitro_ai_judge",
             "nitro_ai_judge_cli",
         ):
             importlib.import_module(module)

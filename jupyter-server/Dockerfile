@@ -1,3 +1,12 @@
+FROM node:22-bookworm-slim AS node
+FROM quay.io/jupyter/base-notebook:python-3.11@sha256:c4da10f3c70b5f29c8d0ac08a88554918ae6294f57ce61693b781252d634ce92 AS extension
+USER root
+COPY --from=node /usr/local/ /usr/local/
+ENV PATH="/usr/local/bin:${PATH}"
+WORKDIR /tmp/submit-judge-extension
+COPY jupyter-server/submit-judge-extension/ ./
+RUN npm ci --no-audit --no-fund && npm run build:prod
+
 FROM quay.io/jupyter/base-notebook:python-3.11@sha256:c4da10f3c70b5f29c8d0ac08a88554918ae6294f57ce61693b781252d634ce92 AS python-builder
 
 USER root
@@ -16,7 +25,7 @@ FROM quay.io/jupyter/base-notebook:python-3.11@sha256:c4da10f3c70b5f29c8d0ac08a8
 
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/contestant-jupyter-server" \
-      org.opencontainers.image.version="1.0.0" \
+      org.opencontainers.image.version="1.1.0" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
@@ -24,14 +33,16 @@ USER root
 
 COPY --from=python-builder /opt/conda /opt/conda
 
-RUN jupyter labextension list && \
-    jupyter server extension list
+COPY --from=extension /tmp/submit-judge-extension/submit_judge_extension/labextension/ /opt/conda/share/jupyter/labextensions/submit-judge-extension/
+RUN fix-permissions /opt/conda/share/jupyter/labextensions/submit-judge-extension
 
 COPY jupyter-server/oauth_authenticator.py /etc/jupyter/
+COPY jupyter-server/task_files_handler.py /etc/jupyter/
 COPY jupyter-server/jupyter_server_config.py /etc/jupyter/
 COPY jupyter-server/templates/ /opt/conda/share/jupyter/server/templates/
 
 RUN chmod 644 /etc/jupyter/oauth_authenticator.py && \
+    chmod 644 /etc/jupyter/task_files_handler.py && \
     chmod 644 /etc/jupyter/jupyter_server_config.py && \
     chmod -R 755 /opt/conda/share/jupyter/server/templates/ && \
     find /opt/conda/share/jupyter/server/templates/ -type f -exec chmod 644 {} \;
@@ -39,6 +50,7 @@ RUN chmod 644 /etc/jupyter/oauth_authenticator.py && \
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       dnsutils \
+      libgomp1 \
       iproute2 \
       iptables \
       iputils-ping \

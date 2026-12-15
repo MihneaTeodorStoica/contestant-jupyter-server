@@ -1,19 +1,20 @@
-name: Publish 1.0.0
+name: Publish runtime
 
 on:
   push:
-    tags: [v1.0.0]
+    tags: [v1.1.0]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
-  VERSION: 1.0.0
+  VERSION: 1.1.0
 
 jobs:
   package:
     runs-on: ubuntu-latest
-    environment: pypi
+    environment: ${{ github.event_name == 'push' && 'pypi' || 'build' }}
     permissions:
       contents: read
       id-token: write
@@ -29,6 +30,7 @@ jobs:
       - run: uv build
       - run: uvx twine check dist/*
       - uses: pypa/gh-action-pypi-publish@release/v1
+        if: github.event_name == 'push'
         with:
           skip-existing: true
 
@@ -110,9 +112,8 @@ jobs:
         run: |
           docker run --rm --entrypoint bash "$REF" -lc '
             jupyter labextension list 2>&1 | sed -r "s/\x1B\[[0-9;]*[mK]//g" | tee /tmp/labextensions
-            grep -E "jupyterlab-nitro-ai-judge v1\.6\.2 +enabled +OK" /tmp/labextensions
-            ! grep -q submit-judge-extension /tmp/labextensions
-            jupyter server extension list 2>&1 | sed -r "s/\x1B\[[0-9;]*[mK]//g" | grep -E "jupyterlab_nitro_ai_judge 1\.6\.2 +OK"
+            grep -E "submit-judge-extension v0\.1\.0 +enabled +OK" /tmp/labextensions &&
+            test -r /etc/jupyter/task_files_handler.py
           '
       - name: Proxy nsjail predictor
         if: matrix.kind == 'proxy'
@@ -224,7 +225,7 @@ jobs:
           else
             docker buildx imagetools create --prefer-index=false --tag "$PROXY:$VERSION" "$PROXY@$PROXY_DIGEST"
           fi
-          for tag in 1.0 stable; do
+          for tag in 1.1 stable; do
             docker buildx imagetools create --prefer-index=false --tag "$NOTEBOOK:$tag" "$NOTEBOOK@$NOTEBOOK_DIGEST"
             docker buildx imagetools create --prefer-index=false --tag "$PROXY:$tag" "$PROXY@$PROXY_DIGEST"
           done
@@ -232,10 +233,10 @@ jobs:
         run: |
           docker logout ghcr.io
           test "$(docker buildx imagetools inspect "$NOTEBOOK:$VERSION" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
-          test "$(docker buildx imagetools inspect "$NOTEBOOK:1.0" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
+          test "$(docker buildx imagetools inspect "$NOTEBOOK:1.1" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
           test "$(docker buildx imagetools inspect "$NOTEBOOK:stable" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
           test "$(docker buildx imagetools inspect "$PROXY:$VERSION" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
-          test "$(docker buildx imagetools inspect "$PROXY:1.0" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
+          test "$(docker buildx imagetools inspect "$PROXY:1.1" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
           test "$(docker buildx imagetools inspect "$PROXY:stable" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
           test "$(docker buildx imagetools inspect "$NOTEBOOK@$NOTEBOOK_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
           test "$(docker buildx imagetools inspect "$PROXY@$PROXY_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
