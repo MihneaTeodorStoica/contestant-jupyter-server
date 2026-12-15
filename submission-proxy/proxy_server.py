@@ -30,6 +30,11 @@ Environment variables:
 Forwarded requests carry the contestant's device ID in ``x-nitro-device-id``,
 read from the judge's ``Device`` cookie. A client-sent ``x-nitro-device-id``
 is dropped, and so is the client's ``Cookie`` header.
+
+A submit that passed a pre-judging script carries the SHA-256 of that script
+in ``x-nitro-pre-judging-script-sha256``. The judge refuses a submit to a task
+with a pre-judging script without it. A client-sent
+``x-nitro-pre-judging-script-sha256`` is dropped.
 """
 
 import asyncio
@@ -84,6 +89,7 @@ SUBMIT_TASK_PATH_RE = re.compile(r"/task/([^/]+)/submit")
 
 DEVICE_COOKIE_NAME = "Device"
 DEVICE_ID_HEADER = "x-nitro-device-id"
+PRE_JUDGING_SCRIPT_HASH_HEADER = "x-nitro-pre-judging-script-sha256"
 ANTI_CHEAT_STATUSES = (480, 481, 483)
 
 
@@ -391,6 +397,7 @@ class GenericProxyHandler(CorsHandler):
             content_type=multipart.CONTENT_TYPE,
             inject_script_output=prejudging_result.script_output,
             access_token=access_token,
+            pre_judging_script_sha256=prejudging_result.pre_judging_script_sha256,
         )
 
     async def _prepare_submit(
@@ -483,10 +490,11 @@ class GenericProxyHandler(CorsHandler):
         content_type: Optional[str],
         inject_script_output: str = "",
         access_token: Optional[str] = None,
+        pre_judging_script_sha256: Optional[str] = None,
     ) -> None:
         """Forward ``body`` to the judge, optionally injecting prejudging output."""
         url = self._build_target_url(path)
-        headers = self._build_forwarding_headers(content_type, access_token)
+        headers = self._build_forwarding_headers(content_type, access_token, pre_judging_script_sha256)
 
         try:
             response = await httpclient.AsyncHTTPClient().fetch(httpclient.HTTPRequest(
@@ -535,10 +543,15 @@ class GenericProxyHandler(CorsHandler):
         jupyter_base_url = os.environ.get("JUPYTER_BASE_URL", "")
         return from_request_headers(jupyter_base_url, self.request.headers)
 
-    def _build_forwarding_headers(self, content_type: Optional[str], access_token: Optional[str]) -> dict:
+    def _build_forwarding_headers(
+        self,
+        content_type: Optional[str],
+        access_token: Optional[str],
+        pre_judging_script_sha256: Optional[str] = None,
+    ) -> dict:
         headers = {}
         for name, value in self.request.headers.get_all():
-            if name.lower() in ("host", "content-length", "cookie", DEVICE_ID_HEADER):
+            if name.lower() in ("host", "content-length", "cookie", DEVICE_ID_HEADER, PRE_JUDGING_SCRIPT_HASH_HEADER):
                 continue
             headers[name] = value
         if content_type:
@@ -548,6 +561,8 @@ class GenericProxyHandler(CorsHandler):
         device_id = self._read_device_id()
         if device_id:
             headers[DEVICE_ID_HEADER] = device_id
+        if pre_judging_script_sha256:
+            headers[PRE_JUDGING_SCRIPT_HASH_HEADER] = pre_judging_script_sha256
         return headers
 
     def _read_device_id(self) -> Optional[str]:
