@@ -56,6 +56,8 @@ dependencies = [
 
 [project.optional-dependencies]
 notebook = [
+  # The Jupyter base also ships HTTPX 0.x, separate from the HTTPX2 stack.
+  "httpx==0.29.0",
   "ipykernel==7.4.0",
   "ipywidgets==8.1.9",
   "jedi-language-server==0.47.0",

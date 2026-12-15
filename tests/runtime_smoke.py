@@ -107,6 +107,7 @@ def check_imports(notebook: bool = False) -> None:
     if notebook:
         check_versions(
             {
+                "httpx": "0.29.0",
                 "ipykernel": "7.4.0",
                 "ipywidgets": "8.1.9",
                 "jedi-language-server": "0.47.0",
@@ -117,6 +118,7 @@ def check_imports(notebook: bool = False) -> None:
             }
         )
         for module in (
+            "httpx",
             "ipykernel",
             "ipywidgets",
             "jedi_language_server",

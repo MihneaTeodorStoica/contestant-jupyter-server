@@ -7,13 +7,14 @@ WORKDIR /tmp/submit-judge-extension
 COPY jupyter-server/submit-judge-extension/ ./
 RUN npm ci --no-audit --no-fund && npm run build:prod
 
-FROM quay.io/jupyter/base-notebook:python-3.11@sha256:c4da10f3c70b5f29c8d0ac08a88554918ae6294f57ce61693b781252d634ce92 AS python-builder
+FROM quay.io/jupyter/base-notebook:python-3.11@sha256:c4da10f3c70b5f29c8d0ac08a88554918ae6294f57ce61693b781252d634ce92
 
 USER root
 
 COPY requirements/notebook.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --timeout 600 --retries 10 --prefer-binary \
       --require-hashes --requirement /tmp/requirements.txt && \
+    python -m pip check && \
     fix-permissions "${CONDA_DIR}"
 
 COPY pyproject.toml README.md LICENSE /tmp/nitro-contestant-runtime/
@@ -21,17 +22,11 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation \
       /tmp/nitro-contestant-runtime && \
     fix-permissions "${CONDA_DIR}"
 
-FROM quay.io/jupyter/base-notebook:python-3.11@sha256:c4da10f3c70b5f29c8d0ac08a88554918ae6294f57ce61693b781252d634ce92
-
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/contestant-jupyter-server" \
       org.opencontainers.image.version="1.2.0" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
-
-USER root
-
-COPY --from=python-builder /opt/conda /opt/conda
 
 COPY --from=extension /tmp/submit-judge-extension/submit_judge_extension/labextension/ /opt/conda/share/jupyter/labextensions/submit-judge-extension/
 RUN fix-permissions /opt/conda/share/jupyter/labextensions/submit-judge-extension
