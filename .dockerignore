@@ -10,12 +10,19 @@
 # Documentation
 README.md
 *.md
+!README.md
 docs/
 
 # Environment files
+.env
+**/.env
 .env.example
 .env.local
 .env.*.local
+
+# Runtime secrets never belong in a build context
+secrets/
+**/secrets/*
 
 # IDE and editor files
 .vscode/
@@ -52,14 +59,9 @@ htmlcov/
 .tox/
 .hypothesis/
 
-# TypeScript/Node.js (for extension)
-submit-judge-extension/node_modules/
-submit-judge-extension/lib/
-submit-judge-extension/tsconfig.tsbuildinfo
-submit-judge-extension/.yarn/
-submit-judge-extension/yarn.lock
-submit-judge-extension/package-lock.json
-submit-judge-extension/submit_judge_extension/labextension/
+# Not needed by either production image
+integration-tests/
+sample_tasks/
 
 # Docker
 Dockerfile.*

@@ -1,46 +1,47 @@
-# Pin Python 3.11 to match the jupyter-server container. Cross-version
-# cloudpickle loads of contestant code (especially classes defined in
-# notebooks) silently hang on first call when Python majors differ.
-FROM python:3.11-slim
+FROM python:3.11-slim@sha256:db3ff2e1800a8581e2c48a27c3995339d47bdf046da21c7627accd3d51053a93
+
+ARG VCS_REF=unknown
+ARG NSJAIL_VERSION=3.6
+LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/contestant-jupyter-server" \
+      org.opencontainers.image.version="1.0.0" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 
 WORKDIR /app
 
-# Build nsjail from source. Anaconda's miniconda3 image ships a Debian base
-# that doesn't package nsjail, so we compile the pinned tag and leave the
-# build deps in place — keeps the Dockerfile linear and easy to debug.
-ARG NSJAIL_VERSION=3.6
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        autoconf \
-        bison \
-        ca-certificates \
-        flex \
-        gcc \
-        g++ \
-        git \
-        libnl-route-3-dev \
-        libprotobuf-dev \
-        libtool \
-        make \
-        pkg-config \
-        protobuf-compiler \
- && git clone --depth 1 --branch "${NSJAIL_VERSION}" https://github.com/google/nsjail.git /tmp/nsjail \
- && make -C /tmp/nsjail -j"$(nproc)" \
- && install -m 0755 /tmp/nsjail/nsjail /usr/local/bin/nsjail \
- && rm -rf /tmp/nsjail \
- && rm -rf /var/lib/apt/lists/* \
- && nsjail --help >/dev/null
+      autoconf \
+      bison \
+      ca-certificates \
+      flex \
+      gcc \
+      g++ \
+      git \
+      libnl-route-3-dev \
+      libprotobuf-dev \
+      libtool \
+      make \
+      pkg-config \
+      protobuf-compiler \
+    && git clone --depth 1 --branch "${NSJAIL_VERSION}" \
+      https://github.com/google/nsjail.git /tmp/nsjail \
+    && make -C /tmp/nsjail -j"$(nproc)" \
+    && install -m 0755 /tmp/nsjail/nsjail /usr/local/bin/nsjail \
+    && rm -rf /tmp/nsjail /var/lib/apt/lists/* \
+    && nsjail --help >/dev/null
 
-COPY requirements_system.txt .
-COPY requirements_contestant.txt .
+COPY requirements/base.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --timeout 600 --retries 10 --prefer-binary \
-    -r requirements_system.txt -r requirements_contestant.txt
+      --require-hashes --requirement /tmp/requirements.txt
 
-COPY *.py ./
+COPY pyproject.toml README.md LICENSE /tmp/nitro-contestant-runtime/
+RUN pip install --no-cache-dir --no-deps --no-build-isolation \
+      /tmp/nitro-contestant-runtime
 
-# Cache root for task files (test_data, train_data, prejudging script).
+COPY submission-proxy/*.py ./
+
 RUN mkdir -p /var/cache/proxy
 ENV PROXY_CACHE_ROOT=/var/cache/proxy
 
 EXPOSE 9000
-
 CMD ["python", "proxy_server.py"]

@@ -1,8 +1,0 @@
-# Sandbox-runtime deps for unpickling contestant submissions and running the
-# bundled sample tasks. Must match the versions the contestant trained
-# against on jupyter-server, otherwise cloudpickle.loads will fail or
-# silently produce wrong output.
-
-numpy==2.3.5
-pandas==3.0.1
-scikit-learn==1.8.0
