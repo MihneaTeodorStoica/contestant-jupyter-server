@@ -1,5 +1,5 @@
 FROM node:22-bookworm-slim AS node
-FROM quay.io/jupyter/base-notebook:python-3.11@sha256:c4da10f3c70b5f29c8d0ac08a88554918ae6294f57ce61693b781252d634ce92 AS extension
+FROM quay.io/jupyter/base-notebook:python-3.12@sha256:8370819f642e83d0ca9c7f26c6e60580a920a69af80607888723b1784f6b1232 AS extension
 USER root
 COPY --from=node /usr/local/ /usr/local/
 ENV PATH="/usr/local/bin:${PATH}"
@@ -7,7 +7,7 @@ WORKDIR /tmp/submit-judge-extension
 COPY jupyter-server/submit-judge-extension/ ./
 RUN npm ci --no-audit --no-fund && npm run build:prod
 
-FROM quay.io/jupyter/base-notebook:python-3.11@sha256:c4da10f3c70b5f29c8d0ac08a88554918ae6294f57ce61693b781252d634ce92
+FROM quay.io/jupyter/base-notebook:python-3.12@sha256:8370819f642e83d0ca9c7f26c6e60580a920a69af80607888723b1784f6b1232
 
 USER root
 
@@ -24,7 +24,7 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation \
 
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/contestant-jupyter-server" \
-      org.opencontainers.image.version="1.2.0" \
+      org.opencontainers.image.version="1.3.0" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 

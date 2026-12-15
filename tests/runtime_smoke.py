@@ -15,12 +15,12 @@ from pathlib import Path
 
 BASE_DISTRIBUTIONS = {
     "cloudpickle": "3.1.3",
-    "numpy": "2.4.6",
+    "numpy": "2.5.5",
     "pandas": "3.1.2",
-    "scipy": "1.17.1",
-    "scikit-learn": "1.9.1",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.10.0",
     "catboost": "1.2.10",
-    "xgboost": "3.2.0",
+    "xgboost": "3.4.1",
     "lightgbm": "4.7.0",
     "imbalanced-learn": "0.14.2",
     "optuna": "5.1.0",
@@ -29,7 +29,7 @@ BASE_DISTRIBUTIONS = {
     "pyarrow": "26.0.1",
     "torchaudio": "2.11.1",
     "accelerate": "1.16.0",
-    "librosa": "0.11.0",
+    "librosa": "1.0.1",
     "scikit-image": "0.26.0",
     "numba": "0.68.1",
     "matplotlib": "3.11.2",
@@ -101,7 +101,7 @@ def check_imports(notebook: bool = False) -> None:
     for module in BASE_IMPORTS:
         importlib.import_module(module)
 
-    assert importlib.metadata.version("nitro-contestant-runtime") == "1.2.0"
+    assert importlib.metadata.version("nitro-contestant-runtime") == "1.3.0"
     assert importlib.util.find_spec("nitro_contestant_runtime") is None
 
     if notebook:
@@ -112,6 +112,7 @@ def check_imports(notebook: bool = False) -> None:
                 "ipywidgets": "8.1.9",
                 "jedi-language-server": "0.47.0",
                 "jupyterlab": "4.7.0",
+                "jupyterlab-colab": "0.2.0",
                 "jupyterlab-lsp": "5.3.0",
                 "notebook": "7.7.0",
                 "nitro-ai-judge-cli": "3.2.1",
@@ -123,6 +124,7 @@ def check_imports(notebook: bool = False) -> None:
             "ipywidgets",
             "jedi_language_server",
             "jupyterlab",
+            "jupyterlab_colab",
             "jupyterlab_lsp",
             "notebook",
             "nitro_ai_judge_cli",

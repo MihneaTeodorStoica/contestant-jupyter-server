@@ -6,7 +6,7 @@ the original `nitronlp/contestant-jupyter-server` project.
 
 ## Published interfaces
 
-Python 3.11 applications can install the shared scientific/ML runtime or the
+Python 3.12 applications can install the shared scientific/ML runtime or the
 same runtime plus the notebook UI:
 
 ```bash
@@ -20,11 +20,11 @@ importable `nitro_contestant_runtime` module.
 The matching Linux/AMD64 fallback containers are:
 
 ```text
-ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.2.0
-ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.2.0
+ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.3.0
+ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.3.0
 ```
 
-`1.2` and `stable` are promoted only after both exact images pass the shared
+`1.3` and `stable` are promoted only after both exact images pass the shared
 runtime, proxy, Jupyter base-path, and cross-image cloudpickle checks.
 
 ## Runtime contract
@@ -43,7 +43,12 @@ accepts the base path as its first argument and exposes Jupyter on port 8888.
 Both `PROXY_URL` and `NITRO_SUBMISSION_PROXY_URL` point at the submission proxy;
 `PROXY_URL_CLIENT` is the browser-visible URL.
 
-The proxy keeps the Python 3.11/nsjail prejudging sandbox, cache and API
+The notebook also includes [JupyterLab Colab 0.2.0](https://github.com/MihneaTeodorStoica/jupyterlab-colab).
+Its Google sign-in requires a local, single-user Jupyter server with standard
+authentication. The isolated Nitro OAuth server does not meet those requirements.
+Installing the package does not grant network access or authorize a Google account.
+
+The proxy keeps the Python 3.12/nsjail prejudging sandbox, cache and API
 contract, and exposes `/health` and the proxy API on port 9000. Required proxy
 settings are `JUDGE_BASE_URL`, `ORGANIZATION_SLUG`, `COMPETITION_SLUG`, and
 `JUPYTER_BASE_URL`.
