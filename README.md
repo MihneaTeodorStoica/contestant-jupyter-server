@@ -20,11 +20,11 @@ importable `nitro_contestant_runtime` module.
 The matching Linux/AMD64 fallback containers are:
 
 ```text
-ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.1.0
-ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.1.0
+ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.2.0
+ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.2.0
 ```
 
-`1.1` and `stable` are promoted only after both exact images pass the shared
+`1.2` and `stable` are promoted only after both exact images pass the shared
 runtime, proxy, Jupyter base-path, and cross-image cloudpickle checks.
 
 ## Runtime contract
@@ -34,7 +34,8 @@ The notebook builds the upstream submission extension. Both images include
 PyTorch, torchvision, torchaudio, Transformers, scikit-learn, CatBoost,
 XGBoost, LightGBM, Optuna, NumPy, pandas, Polars, PyArrow, SciPy,
 statsmodels, OpenCV, spaCy, librosa and the other pins in `pyproject.toml`.
-GPU use also requires a compatible host driver and container configuration.
+The PyTorch 2.15 build uses CUDA 13.2. GPU use requires a compatible host
+driver and container configuration.
 
 The notebook keeps the upstream `/home/jovyan` home, `/opt/conda` runtime,
 custom OAuth login, base-path entrypoint, and outbound network isolation. It

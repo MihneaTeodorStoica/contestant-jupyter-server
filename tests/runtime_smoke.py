@@ -14,41 +14,41 @@ from pathlib import Path
 
 
 BASE_DISTRIBUTIONS = {
-    "cloudpickle": "3.1.2",
+    "cloudpickle": "3.1.3",
     "numpy": "2.4.6",
-    "pandas": "3.0.5",
+    "pandas": "3.1.2",
     "scipy": "1.17.1",
-    "scikit-learn": "1.9.0",
+    "scikit-learn": "1.9.1",
     "catboost": "1.2.10",
-    "xgboost": "3.1.3",
+    "xgboost": "3.2.0",
     "lightgbm": "4.7.0",
     "imbalanced-learn": "0.14.2",
     "optuna": "5.1.0",
     "statsmodels": "0.15.0",
     "polars": "2.2.0",
     "pyarrow": "26.0.1",
-    "torchaudio": "2.9.1",
+    "torchaudio": "2.11.1",
     "accelerate": "1.16.0",
     "librosa": "0.11.0",
     "scikit-image": "0.26.0",
-    "numba": "0.66.0",
-    "matplotlib": "3.11.1",
+    "numba": "0.68.1",
+    "matplotlib": "3.11.2",
     "seaborn": "0.13.2",
-    "torch": "2.9.1",
-    "torchvision": "0.24.1",
+    "torch": "2.15.0",
+    "torchvision": "0.29.2",
     "torchmetrics": "1.9.0",
-    "transformers": "5.14.1",
-    "timm": "1.0.28",
-    "stable-baselines3": "2.9.0",
-    "gymnasium": "1.3.0",
-    "spacy": "3.8.14",
+    "transformers": "5.27.1",
+    "timm": "1.0.32",
+    "stable-baselines3": "2.9.2",
+    "gymnasium": "1.4.0",
+    "spacy": "3.8.21",
     "gensim": "4.4.0",
-    "nltk": "3.10.0",
-    "opencv-python-headless": "5.0.0.93",
-    "Pillow": "12.3.0",
-    "gdown": "6.1.0",
+    "nltk": "3.10.4",
+    "opencv-python-headless": "5.1.0.95",
+    "Pillow": "13.0.0",
+    "gdown": "6.5.2",
     "Unidecode": "1.4.0",
-    "tornado": "6.5.7",
+    "tornado": "6.6.2",
 }
 
 BASE_IMPORTS = (
@@ -101,19 +101,19 @@ def check_imports(notebook: bool = False) -> None:
     for module in BASE_IMPORTS:
         importlib.import_module(module)
 
-    assert importlib.metadata.version("nitro-contestant-runtime") == "1.1.0"
+    assert importlib.metadata.version("nitro-contestant-runtime") == "1.2.0"
     assert importlib.util.find_spec("nitro_contestant_runtime") is None
 
     if notebook:
         check_versions(
             {
-                "ipykernel": "7.3.0",
-                "ipywidgets": "8.1.8",
+                "ipykernel": "7.4.0",
+                "ipywidgets": "8.1.9",
                 "jedi-language-server": "0.47.0",
-                "jupyterlab": "4.6.2",
+                "jupyterlab": "4.7.0",
                 "jupyterlab-lsp": "5.3.0",
-                "notebook": "7.6.1",
-                "nitro-ai-judge-cli": "3.2.0",
+                "notebook": "7.7.0",
+                "nitro-ai-judge-cli": "3.2.1",
             }
         )
         for module in (

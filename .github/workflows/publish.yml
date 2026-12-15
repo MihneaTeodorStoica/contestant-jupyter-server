@@ -2,14 +2,14 @@ name: Publish runtime
 
 on:
   push:
-    tags: [v1.1.0]
+    tags: [v1.2.0]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
-  VERSION: 1.1.0
+  VERSION: 1.2.0
 
 jobs:
   package:
@@ -225,7 +225,7 @@ jobs:
           else
             docker buildx imagetools create --prefer-index=false --tag "$PROXY:$VERSION" "$PROXY@$PROXY_DIGEST"
           fi
-          for tag in 1.1 stable; do
+          for tag in 1.2 stable; do
             docker buildx imagetools create --prefer-index=false --tag "$NOTEBOOK:$tag" "$NOTEBOOK@$NOTEBOOK_DIGEST"
             docker buildx imagetools create --prefer-index=false --tag "$PROXY:$tag" "$PROXY@$PROXY_DIGEST"
           done
@@ -233,10 +233,10 @@ jobs:
         run: |
           docker logout ghcr.io
           test "$(docker buildx imagetools inspect "$NOTEBOOK:$VERSION" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
-          test "$(docker buildx imagetools inspect "$NOTEBOOK:1.1" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
+          test "$(docker buildx imagetools inspect "$NOTEBOOK:1.2" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
           test "$(docker buildx imagetools inspect "$NOTEBOOK:stable" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
           test "$(docker buildx imagetools inspect "$PROXY:$VERSION" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
-          test "$(docker buildx imagetools inspect "$PROXY:1.1" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
+          test "$(docker buildx imagetools inspect "$PROXY:1.2" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
           test "$(docker buildx imagetools inspect "$PROXY:stable" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
           test "$(docker buildx imagetools inspect "$NOTEBOOK@$NOTEBOOK_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
           test "$(docker buildx imagetools inspect "$PROXY@$PROXY_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
