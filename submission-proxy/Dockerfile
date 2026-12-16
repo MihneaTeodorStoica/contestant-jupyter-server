@@ -1,14 +1,7 @@
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS proxy-base
 
-ARG VCS_REF=unknown
+FROM proxy-base AS nsjail-builder
 ARG NSJAIL_VERSION=3.6
-LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/contestant-jupyter-server" \
-      org.opencontainers.image.version="1.3.0" \
-      org.opencontainers.image.revision="${VCS_REF}" \
-      org.opencontainers.image.licenses="AGPL-3.0-only"
-
-WORKDIR /app
-
 RUN apt-get update && apt-get install -y --no-install-recommends \
       autoconf \
       bison \
@@ -18,7 +11,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       g++ \
       git \
       libnl-route-3-dev \
-      libgomp1 \
       libprotobuf-dev \
       libtool \
       make \
@@ -28,7 +20,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       https://github.com/google/nsjail.git /tmp/nsjail \
     && make -C /tmp/nsjail -j"$(nproc)" \
     && install -m 0755 /tmp/nsjail/nsjail /usr/local/bin/nsjail \
-    && rm -rf /tmp/nsjail /var/lib/apt/lists/* \
+    && rm -rf /tmp/nsjail /var/lib/apt/lists/*
+
+FROM proxy-base
+ARG VCS_REF=unknown
+LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/contestant-jupyter-server" \
+      org.opencontainers.image.version="1.3.0" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
+WORKDIR /app
+
+COPY --from=nsjail-builder /usr/local/bin/nsjail /usr/local/bin/nsjail
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      libgomp1 \
+      libnl-route-3-200 \
+      libprotobuf32t64 \
+    && rm -rf /var/lib/apt/lists/* \
     && nsjail --help >/dev/null
 
 COPY requirements/base.txt /tmp/requirements.txt
