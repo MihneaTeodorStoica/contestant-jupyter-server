@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import shutil
@@ -52,6 +53,7 @@ class PrejudgingResult:
     error_message: Optional[str] = None
     script_was_run: bool = False
     extra_log: list = field(default_factory=list)
+    pre_judging_script_sha256: Optional[str] = None
 
     @classmethod
     def passthrough(cls) -> "PrejudgingResult":
@@ -154,7 +156,7 @@ class Prejudger:
         # path SIGKILLs the Popen via ``live_popens`` so the executor thread
         # is released promptly and does not leak.
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
+        result = await loop.run_in_executor(
             None,
             self._run_sandboxed_sync,
             contestant_output,
@@ -164,6 +166,9 @@ class Prejudger:
             task,
             live_popens,
         )
+        scorer_bytes = scripts.scorer_path.read_bytes()
+        result.pre_judging_script_sha256 = hashlib.sha256(scorer_bytes).hexdigest()
+        return result
 
     async def _reset_jupyter_state(
         self, jupyter: Optional[JupyterClient],
