@@ -12,14 +12,12 @@ FROM quay.io/jupyter/base-notebook:python-3.11@sha256:c4da10f3c70b5f29c8d0ac08a8
 USER root
 
 COPY requirements/notebook.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir --timeout 600 --retries 10 --prefer-binary \
-      --require-hashes --requirement /tmp/requirements.txt && \
-    fix-permissions "${CONDA_DIR}"
+RUN pip download --no-cache-dir --timeout 600 --retries 10 --only-binary=:all: \
+      --require-hashes --requirement /tmp/requirements.txt --dest /wheelhouse
 
 COPY pyproject.toml README.md LICENSE /tmp/nitro-contestant-runtime/
-RUN pip install --no-cache-dir --no-deps --no-build-isolation \
-      /tmp/nitro-contestant-runtime && \
-    fix-permissions "${CONDA_DIR}"
+RUN pip wheel --no-cache-dir --no-deps \
+      --wheel-dir /wheelhouse /tmp/nitro-contestant-runtime
 
 FROM quay.io/jupyter/base-notebook:python-3.11@sha256:c4da10f3c70b5f29c8d0ac08a88554918ae6294f57ce61693b781252d634ce92
 
@@ -31,7 +29,13 @@ LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/con
 
 USER root
 
-COPY --from=python-builder /opt/conda /opt/conda
+RUN --mount=type=bind,from=python-builder,source=/wheelhouse,target=/wheelhouse \
+    --mount=type=bind,from=python-builder,source=/tmp/requirements.txt,target=/tmp/requirements.txt \
+    pip install --no-cache-dir --no-index --find-links=/wheelhouse \
+      --require-hashes --requirement /tmp/requirements.txt && \
+    pip install --no-cache-dir --no-index --no-deps /wheelhouse/nitro_contestant_runtime-*.whl && \
+    python -m pip check && \
+    fix-permissions "${CONDA_DIR}"
 
 COPY --from=extension /tmp/submit-judge-extension/submit_judge_extension/labextension/ /opt/conda/share/jupyter/labextensions/submit-judge-extension/
 RUN fix-permissions /opt/conda/share/jupyter/labextensions/submit-judge-extension
