@@ -31,10 +31,10 @@ Forwarded requests carry the contestant's device ID in ``x-nitro-device-id``,
 read from the judge's ``Device`` cookie. A client-sent ``x-nitro-device-id``
 is dropped, and so is the client's ``Cookie`` header.
 
-A submit that passed a pre-judging script carries the SHA-256 of that script
-in ``x-nitro-pre-judging-script-sha256``. The judge refuses a submit to a task
-with a pre-judging script without it. A client-sent
-``x-nitro-pre-judging-script-sha256`` is dropped.
+A submit that passed a pre-judging script carries the proof in
+``x-nitro-pre-judging-proof``: the SHA-256 of that script. The judge refuses a
+submit to a task with a pre-judging script without it. A client-sent
+``x-nitro-pre-judging-proof`` is dropped.
 """
 
 import asyncio
@@ -89,7 +89,7 @@ SUBMIT_TASK_PATH_RE = re.compile(r"/task/([^/]+)/submit")
 
 DEVICE_COOKIE_NAME = "Device"
 DEVICE_ID_HEADER = "x-nitro-device-id"
-PRE_JUDGING_SCRIPT_HASH_HEADER = "x-nitro-pre-judging-script-sha256"
+PRE_JUDGING_PROOF_HEADER = "x-nitro-pre-judging-proof"
 ANTI_CHEAT_STATUSES = (480, 481, 483)
 
 
@@ -551,7 +551,7 @@ class GenericProxyHandler(CorsHandler):
     ) -> dict:
         headers = {}
         for name, value in self.request.headers.get_all():
-            if name.lower() in ("host", "content-length", "cookie", DEVICE_ID_HEADER, PRE_JUDGING_SCRIPT_HASH_HEADER):
+            if name.lower() in ("host", "content-length", "cookie", DEVICE_ID_HEADER, PRE_JUDGING_PROOF_HEADER):
                 continue
             headers[name] = value
         if content_type:
@@ -562,7 +562,7 @@ class GenericProxyHandler(CorsHandler):
         if device_id:
             headers[DEVICE_ID_HEADER] = device_id
         if pre_judging_script_sha256:
-            headers[PRE_JUDGING_SCRIPT_HASH_HEADER] = pre_judging_script_sha256
+            headers[PRE_JUDGING_PROOF_HEADER] = pre_judging_script_sha256
         return headers
 
     def _read_device_id(self) -> Optional[str]:

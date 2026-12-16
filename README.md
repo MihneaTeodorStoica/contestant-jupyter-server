@@ -94,10 +94,10 @@ competition the judge lets only this key read the hidden files. To prejudge
 against a live competition, set it to the competition's committee bot key. Ask
 whoever runs the backend.
 
-When prejudging passes, the proxy sends the SHA-256 of the task's
-`pre_judging_script` with the submission, in the
-`x-nitro-pre-judging-script-sha256` header. The judge refuses a submission to a
-task with a pre-judging script that does not carry this hash. So a task with a
+When prejudging passes, the proxy sends a proof with the submission, in the
+`x-nitro-pre-judging-proof` header: the SHA-256 of the task's
+`pre_judging_script`. The judge refuses a submission to a task with a
+pre-judging script that does not carry this proof. So a task with a
 pre-judging script takes submissions only through the proxy.
 
 After you change `.env`, restart the stack (see
