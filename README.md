@@ -79,9 +79,9 @@ two hashed pip exports are tracked:
 uv lock
 uv export --locked --no-dev --no-emit-project --output-file requirements/base.txt
 uv export --locked --no-dev --no-emit-project --extra notebook --output-file requirements/notebook.txt
-docker build -f jupyter-server/Dockerfile -t nitro-contestant-notebook .
-docker build -f submission-proxy/Dockerfile -t nitro-submission-proxy .
+docker build --target notebook -t nitro-contestant-notebook .
+docker build --target proxy -t nitro-submission-proxy .
 ```
 
-Both Dockerfiles use the repository root so the image installs those exact
-hashes and then installs the local metadata package with `--no-deps`.
+Both targets share the hash-verified ML packages. The notebook adds its
+Jupyter dependencies. Both install the local metadata package with `--no-deps`.

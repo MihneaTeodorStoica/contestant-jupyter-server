@@ -46,10 +46,8 @@ jobs:
         include:
           - kind: notebook
             image: ghcr.io/mihneateodorstoica/nitro-contestant-notebook
-            dockerfile: jupyter-server/Dockerfile
           - kind: proxy
             image: ghcr.io/mihneateodorstoica/nitro-submission-proxy
-            dockerfile: submission-proxy/Dockerfile
     steps:
       - uses: actions/checkout@v5
       - name: Free runner space for CUDA wheels
@@ -80,7 +78,7 @@ jobs:
         if: steps.candidate.outputs.build == 'true'
         with:
           context: .
-          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.kind }}
           platforms: linux/amd64
           load: true
           provenance: false
