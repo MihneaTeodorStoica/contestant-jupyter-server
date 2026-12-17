@@ -1,3 +1,67 @@
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS proxy-base
+
+# Both targets use the same CPython ABI. Normalize mtimes so independent
+# release jobs produce the same layer even when they install at different times.
+FROM proxy-base AS ml
+COPY requirements/base.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --no-compile --timeout 600 --retries 10 --prefer-binary \
+      --root=/payload --ignore-installed --require-hashes -r /tmp/requirements.txt && \
+    find /payload -exec touch -h -d @0 {} +
+
+FROM proxy-base AS nsjail-builder
+ARG NSJAIL_VERSION=3.6
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      autoconf \
+      bison \
+      ca-certificates \
+      flex \
+      gcc \
+      g++ \
+      git \
+      libnl-route-3-dev \
+      libprotobuf-dev \
+      libtool \
+      make \
+      pkg-config \
+      protobuf-compiler \
+    && git clone --depth 1 --branch "${NSJAIL_VERSION}" \
+      https://github.com/google/nsjail.git /tmp/nsjail \
+    && make -C /tmp/nsjail -j"$(nproc)" \
+    && install -m 0755 /tmp/nsjail/nsjail /usr/local/bin/nsjail \
+    && rm -rf /tmp/nsjail /var/lib/apt/lists/*
+
+FROM proxy-base AS proxy
+COPY --link --from=ml /payload/ /
+ENV PYTHONDONTWRITEBYTECODE=1
+ARG VCS_REF=unknown
+LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/contestant-jupyter-server" \
+      org.opencontainers.image.version="1.3.0" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
+WORKDIR /app
+
+COPY --from=nsjail-builder /usr/local/bin/nsjail /usr/local/bin/nsjail
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      libgomp1 \
+      libnl-route-3-200 \
+      libprotobuf32t64 \
+    && rm -rf /var/lib/apt/lists/* \
+    && nsjail --help >/dev/null
+
+COPY pyproject.toml README.md LICENSE /tmp/nitro-contestant-runtime/
+RUN pip install --no-cache-dir --no-compile --no-deps --no-build-isolation \
+      /tmp/nitro-contestant-runtime
+
+COPY submission-proxy/*.py ./
+
+RUN mkdir -p /var/cache/proxy
+ENV PROXY_CACHE_ROOT=/var/cache/proxy
+
+EXPOSE 9000
+CMD ["python", "proxy_server.py"]
+
 FROM node:22-bookworm-slim AS node
 FROM quay.io/jupyter/base-notebook:python-3.12@sha256:8370819f642e83d0ca9c7f26c6e60580a920a69af80607888723b1784f6b1232 AS extension
 USER root
@@ -7,18 +71,23 @@ WORKDIR /tmp/submit-judge-extension
 COPY jupyter-server/submit-judge-extension/ ./
 RUN npm ci --no-audit --no-fund && npm run build:prod
 
-FROM quay.io/jupyter/base-notebook:python-3.12@sha256:8370819f642e83d0ca9c7f26c6e60580a920a69af80607888723b1784f6b1232
+FROM quay.io/jupyter/base-notebook:python-3.12@sha256:8370819f642e83d0ca9c7f26c6e60580a920a69af80607888723b1784f6b1232 AS notebook
 
 USER root
+COPY --link --from=ml /payload/ /
+# Keep the Jupyter interpreter and expose the shared packages and their CLI scripts.
+ENV PYTHONPATH=/usr/local/lib/python3.12/site-packages \
+    PYTHONDONTWRITEBYTECODE=1
+RUN ln -s /opt/conda/bin/python /usr/local/bin/python
 
 COPY requirements/notebook.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir --timeout 600 --retries 10 --prefer-binary \
+RUN pip install --no-cache-dir --no-compile --timeout 600 --retries 10 --prefer-binary \
       --require-hashes --requirement /tmp/requirements.txt && \
     python -m pip check && \
     fix-permissions "${CONDA_DIR}"
 
 COPY pyproject.toml README.md LICENSE /tmp/nitro-contestant-runtime/
-RUN pip install --no-cache-dir --no-deps --no-build-isolation \
+RUN pip install --no-cache-dir --no-compile --no-deps --no-build-isolation \
       /tmp/nitro-contestant-runtime && \
     fix-permissions "${CONDA_DIR}"
 
