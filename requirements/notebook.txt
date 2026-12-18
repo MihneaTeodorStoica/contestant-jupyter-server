@@ -1027,9 +1027,9 @@ pydantic-core==2.50.5 ; platform_machine == 'x86_64' and sys_platform == 'linux'
     --hash=sha256:470bbc2495367f60d3ca849a8039e4c164701d10637e7743f4427d92651bdb6d \
     --hash=sha256:98b92dad690e6578cc0b504eda53d53adaa4f34bd09c97a547a957e419544eb7
     # via pydantic
-pygls==2.1.1 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:1da03ba9053201bb337dcdd8d121df70feb2a91e1a0dcc74de5da79755b1a201 \
-    --hash=sha256:510a6dea2476177230c7d851125e5948efdf3fdb9ebfd8543fc434972f8faed4
+pygls==3.0.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:1d1402667a045a157d770be6581a06214e7fe6cd0d2e70da55a057209d548fca \
+    --hash=sha256:dc13873fda9b194120d5b0cb30491fdf77b2ff2b59632fd7f17b04b8814dbbd4
     # via jedi-language-server
 pygments==2.21.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9 \
