@@ -1,4 +1,4 @@
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS proxy-base
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS proxy-base
 
 # Both targets use the same CPython ABI. Normalize mtimes so independent
 # release jobs produce the same layer even when they install at different times.
@@ -34,8 +34,9 @@ FROM proxy-base AS proxy
 COPY --link --from=ml /payload/ /
 ENV PYTHONDONTWRITEBYTECODE=1
 ARG VCS_REF=unknown
+ARG RUNTIME_VERSION=unknown
 LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/contestant-jupyter-server" \
-      org.opencontainers.image.version="1.3.0" \
+      org.opencontainers.image.version="${RUNTIME_VERSION}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
@@ -63,7 +64,7 @@ EXPOSE 9000
 CMD ["python", "proxy_server.py"]
 
 FROM node:22-bookworm-slim AS node
-FROM quay.io/jupyter/base-notebook:python-3.14@sha256:5fc410c625424d1944d5670266a1686adba8c19d953e09d6e3d47c419af1257a AS extension
+FROM quay.io/jupyter/base-notebook:python-3.12@sha256:8370819f642e83d0ca9c7f26c6e60580a920a69af80607888723b1784f6b1232 AS extension
 USER root
 COPY --from=node /usr/local/ /usr/local/
 ENV PATH="/usr/local/bin:${PATH}"
@@ -71,7 +72,7 @@ WORKDIR /tmp/submit-judge-extension
 COPY jupyter-server/submit-judge-extension/ ./
 RUN npm ci --no-audit --no-fund && npm run build:prod
 
-FROM quay.io/jupyter/base-notebook:python-3.14@sha256:5fc410c625424d1944d5670266a1686adba8c19d953e09d6e3d47c419af1257a AS notebook
+FROM quay.io/jupyter/base-notebook:python-3.12@sha256:8370819f642e83d0ca9c7f26c6e60580a920a69af80607888723b1784f6b1232 AS notebook
 
 USER root
 COPY --link --from=ml /payload/ /
@@ -92,8 +93,9 @@ RUN pip install --no-cache-dir --no-compile --no-deps --no-build-isolation \
     fix-permissions "${CONDA_DIR}"
 
 ARG VCS_REF=unknown
+ARG RUNTIME_VERSION=unknown
 LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/contestant-jupyter-server" \
-      org.opencontainers.image.version="1.3.0" \
+      org.opencontainers.image.version="${RUNTIME_VERSION}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
