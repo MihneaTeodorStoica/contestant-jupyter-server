@@ -22,7 +22,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: actions/setup-python@v7
@@ -68,7 +68,7 @@ jobs:
           - kind: proxy
             image: ghcr.io/mihneateodorstoica/nitro-submission-proxy
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Free runner space for CUDA wheels
         run: sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
       - uses: docker/setup-buildx-action@v3
@@ -177,7 +177,7 @@ jobs:
       NOTEBOOK: ghcr.io/mihneateodorstoica/nitro-contestant-notebook
       PROXY: ghcr.io/mihneateodorstoica/nitro-submission-proxy
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Free runner space for both runtime images
         run: sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
       - uses: actions/download-artifact@v8
