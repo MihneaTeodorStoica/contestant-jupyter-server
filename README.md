@@ -90,10 +90,7 @@ Jupyter dependencies. Both install the local metadata package with `--no-deps`.
 
 ## Dependency updates
 
-Dependabot checks the root uv project (including locked transitive Python
-dependencies), the submission extension's npm manifest and lock, the root
-Dockerfile, and GitHub Actions weekly. Minor and patch version updates are
-grouped by ecosystem; major updates are proposed separately.
+Dependabot checks the root uv project's direct dependencies, the submission extension's npm manifest and lock, the root Dockerfile, and GitHub Actions weekly. Routine Python updates are patch-only; the PyTorch family is grouped separately. npm and Actions allow minor and patch releases. Docker permits patch and digest refreshes within the current interpreter lines (Python 3.12 and Node 22). Major upgrades, Python minor upgrades and ordinary transitive lock refreshes require a deliberate maintainer PR. Security alerts still need review, including when a compatible patch is not available.
 
 For Python PRs, Dependabot updates `pyproject.toml` and/or `uv.lock`.
 Do not edit the generated pip exports by hand or run a second dependency
