@@ -27,6 +27,9 @@ jobs:
         with:
           version: "0.11.15"
       - run: uv lock --check
+      - run: uv export --locked --no-dev --no-emit-project --output-file requirements/base.txt
+      - run: uv export --locked --no-dev --no-emit-project --extra notebook --output-file requirements/notebook.txt
+      - run: git diff --exit-code -- requirements/base.txt requirements/notebook.txt
       - run: uv build
       - run: uvx twine check dist/*
       - uses: pypa/gh-action-pypi-publish@release/v1
@@ -101,6 +104,7 @@ jobs:
           command=imports
           if test "$KIND" = notebook; then command=notebook-imports; fi
           docker run --rm --entrypoint python -v "$PWD/tests:/tests:ro" \
+            -v "$PWD/pyproject.toml:/pyproject.toml:ro" \
             "$REF" /tests/runtime_smoke.py "$command"
           docker run --rm --entrypoint python "$REF" -m pip check
       - name: Notebook extension discovery
@@ -111,7 +115,8 @@ jobs:
           docker run --rm --entrypoint bash "$REF" -lc '
             jupyter labextension list 2>&1 | sed -r "s/\x1B\[[0-9;]*[mK]//g" | tee /tmp/labextensions
             grep -E "submit-judge-extension v0\.1\.0 +enabled +OK" /tmp/labextensions &&
-            grep -E "jupyterlab-colab v0\.2\.0 +enabled +OK" /tmp/labextensions &&
+            colab_version=$(python -c "from importlib.metadata import version; print(version(\"jupyterlab-colab\"))") &&
+            grep -F "jupyterlab-colab v${colab_version} " /tmp/labextensions | grep -E " +enabled +OK" &&
             test -r /etc/jupyter/task_files_handler.py &&
             jupyter kernelspec list --json | python -c "import json,sys; assert \"google-colab\" in json.load(sys.stdin)[\"kernelspecs\"]"
           '
