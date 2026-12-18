@@ -21,6 +21,7 @@ jobs:
           version: "0.11.15"
           enable-cache: true
       - run: python -m unittest discover -s tests -p test_release_tags.py
+      - run: python -m unittest discover -s tests -p test_sync_gitlab.py
       - run: uv lock --check
       - run: uv export --locked --no-dev --no-emit-project --output-file requirements/base.txt
       - run: uv export --locked --no-dev --no-emit-project --extra notebook --output-file requirements/notebook.txt
