@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Validate release tag and source version
@@ -72,7 +72,7 @@ jobs:
       - name: Free runner space for CUDA wheels
         run: sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -93,7 +93,7 @@ jobs:
             echo 'build=true' >> "$GITHUB_OUTPUT"
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         if: steps.candidate.outputs.build == 'true'
         with:
           context: .
@@ -180,13 +180,13 @@ jobs:
       - uses: actions/checkout@v5
       - name: Free runner space for both runtime images
         run: sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           pattern: '*-digest'
           path: /tmp/digests
           merge-multiple: true
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -236,7 +236,7 @@ jobs:
             echo '::error::Make nitro-submission-proxy public in GitHub package settings, then rerun.'
             exit 1
           }
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

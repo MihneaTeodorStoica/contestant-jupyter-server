@@ -113,7 +113,9 @@ replacement PR). CI and the publish workflow reject stale exports. Both
 images still install with `--require-hashes`; npm builds still use `npm ci`.
 Do not merge a Python update until both exports match the lock. Review
 Python base-image changes against the CPython 3.12 ABI and test both runtime
-images together before release, particularly for coupled ML packages such as
+images together before release. Python major/minor Docker updates are excluded
+from Dependabot because both containers must migrate together; CI checks the
+base tags against the project ABI. Exercise extra care with coupled ML packages such as
 PyTorch, torchvision and torchaudio.
 
 The Docker Compose files build local targets rather than reference registry

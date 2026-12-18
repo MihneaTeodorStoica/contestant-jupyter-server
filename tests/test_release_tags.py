@@ -1,4 +1,7 @@
+import re
+import tomllib
 import unittest
+from pathlib import Path
 from scripts.promote_runtime_aliases import Existing, plan_alias, version_tuple
 
 
@@ -33,6 +36,29 @@ class ReleaseAliasTests(unittest.TestCase):
     def test_reject_same_version_different_digest(self):
         with self.assertRaises(ValueError):
             plan_alias("stable", "1.4.0", [Existing("wrong", "1.4.0"), None], self.desired)
+
+
+class PythonABITests(unittest.TestCase):
+    def test_base_images_match_runtime_abi(self):
+        root = Path(__file__).resolve().parents[1]
+        project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+        abi = re.fullmatch(r">=(\d+)\.(\d+),<(\d+)\.(\d+)", project["requires-python"])
+        self.assertIsNotNone(abi)
+        major, minor, next_major, next_minor = map(int, abi.groups())
+        self.assertEqual((next_major, next_minor), (major, minor + 1))
+        version = f"{major}.{minor}"
+        dockerfile = (root / "Dockerfile").read_text()
+        tags = re.findall(r"^FROM python:([^@\s]+)@sha256:[0-9a-f]{64}", dockerfile, re.M)
+        self.assertEqual(len(tags), 1)
+        self.assertRegex(tags[0], rf"^{re.escape(version)}(?:[.-]|$)")
+        tags = re.findall(
+            r"^FROM quay\.io/jupyter/base-notebook:([^@\s]+)@sha256:[0-9a-f]{64}",
+            dockerfile, re.M,
+        )
+        self.assertEqual(len(tags), 2)
+        for tag in tags:
+            self.assertRegex(tag, rf"^python-{re.escape(version)}(?:[.-]|$)")
+        self.assertIn(f"/usr/local/lib/python{version}/site-packages", dockerfile)
 
 
 if __name__ == "__main__":

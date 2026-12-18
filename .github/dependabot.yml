@@ -26,6 +26,13 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Changing either Python minor breaks the shared CPython extension ABI.
+    # Keep digest and patch updates; require coordinated manual ABI upgrades.
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "quay.io/jupyter/base-notebook"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker-minor-patch:
         patterns: ["*"]
