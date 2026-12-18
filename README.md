@@ -20,8 +20,8 @@ importable `nitro_contestant_runtime` module.
 The matching Linux/AMD64 fallback containers are:
 
 ```text
-ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.4.0
-ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.4.0
+ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.4.1
+ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.4.1
 ```
 
 The minor-series alias (e.g. `1.4`) and `stable` are promoted only after both exact images pass the shared
@@ -126,7 +126,9 @@ Update the project version in `pyproject.toml`, refresh `uv.lock` and both
 hash-verified exports, and merge the release commit into main before tagging
 that commit as `vX.Y.Z`. The publish workflow accepts only matching stable
 semantic-version tags on commits reachable from main; select the tag, not a
-branch, for a manual image-publish retry. The version and OCI labels are
+branch, for a manual publish retry. PyPI publication runs only after both
+container images and their public tags have passed verification. A tag-based
+retry also retries PyPI safely, skipping files already published. The version and OCI labels are
 derived from the project metadata. Unversioned local Docker builds default to
 the OCI version label `unknown`; pass `RUNTIME_VERSION` as shown above to
 label them explicitly.
@@ -134,4 +136,16 @@ label them explicitly.
 The historical `v1.4.0` tag was created outside main. Its already-published
 exact images and Git tag are intentionally not rewritten; main now carries
 the same package version and the release guard prevents this from recurring.
-The next new package release should use a new version.
+Release PRs from `release/*` branches build and smoke-test both images without
+pushing them or publishing to PyPI. Wait for those checks before merging and
+creating the release tag. For 1.4.1, after merging the PR:
+
+```bash
+git switch main
+git pull --ff-only
+git tag v1.4.1
+git push origin v1.4.1
+```
+
+Check that the Publish runtime workflow succeeds before relying on the new
+release. Exact GHCR tags are never overwritten by the workflow.

@@ -17,10 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.release.outputs.version }}
-    environment: ${{ github.event_name == 'push' && 'pypi' || 'build' }}
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -46,10 +42,12 @@ jobs:
       - run: git diff --exit-code -- requirements/base.txt requirements/notebook.txt
       - run: uv build
       - run: uvx twine check dist/*
-      - uses: pypa/gh-action-pypi-publish@release/v1
-        if: github.event_name == 'push'
+      - uses: actions/upload-artifact@v4
         with:
-          skip-existing: true
+          name: python-distributions
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
 
   images:
     needs: package
@@ -84,13 +82,14 @@ jobs:
         run: |
           exact="$IMAGE:$VERSION"
           candidate="$IMAGE:candidate-$GITHUB_SHA"
-          if docker pull "$exact" >/dev/null 2>&1; then
-            ref="$exact"
-          elif docker pull "$candidate" >/dev/null 2>&1; then
-            ref="$candidate"
-          else
-            ref="$candidate"
+          # Distinguish missing tags from failed registry lookups; never rebuild
+          # a previously published candidate just because pulling it failed.
+          selection=$(python -m scripts.select_runtime_candidate "$exact" "$candidate")
+          read -r ref build <<< "$selection"
+          if test "$build" = true; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
+          else
+            docker pull "$ref"
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v7
@@ -106,47 +105,11 @@ jobs:
           build-args: |
             VCS_REF=${{ github.sha }}
             RUNTIME_VERSION=${{ env.VERSION }}
-      - name: Verify OCI identity
-        env:
-          REF: ${{ steps.candidate.outputs.ref }}
-        run: |
-          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' "$REF")" = \
-            "https://github.com/MihneaTeodorStoica/contestant-jupyter-server"
-          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$REF")" = "$VERSION"
-          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$REF")" = "$GITHUB_SHA"
-      - name: Runtime imports and dependency consistency
+      - name: Verify OCI identity and smoke-test image
         env:
           REF: ${{ steps.candidate.outputs.ref }}
           KIND: ${{ matrix.kind }}
-        run: |
-          command=imports
-          if test "$KIND" = notebook; then command=notebook-imports; fi
-          docker run --rm --entrypoint python -v "$PWD/tests:/tests:ro" \
-            -v "$PWD/pyproject.toml:/pyproject.toml:ro" \
-            "$REF" /tests/runtime_smoke.py "$command"
-          docker run --rm --entrypoint python "$REF" -m pip check
-      - name: Notebook extension discovery
-        if: matrix.kind == 'notebook'
-        env:
-          REF: ${{ steps.candidate.outputs.ref }}
-        run: |
-          docker run --rm --entrypoint bash "$REF" -lc '
-            jupyter labextension list 2>&1 | sed -r "s/\x1B\[[0-9;]*[mK]//g" | tee /tmp/labextensions
-            grep -E "submit-judge-extension v0\.1\.0 +enabled +OK" /tmp/labextensions &&
-            colab_version=$(python -c "from importlib.metadata import version; print(version(\"jupyterlab-colab\"))") &&
-            grep -F "jupyterlab-colab v${colab_version} " /tmp/labextensions | grep -E " +enabled +OK" &&
-            test -r /etc/jupyter/task_files_handler.py &&
-            jupyter kernelspec list --json | python -c "import json,sys; assert \"google-colab\" in json.load(sys.stdin)[\"kernelspecs\"]"
-          '
-      - name: Proxy nsjail predictor
-        if: matrix.kind == 'proxy'
-        env:
-          REF: ${{ steps.candidate.outputs.ref }}
-        run: |
-          docker run --rm --cap-add SYS_ADMIN \
-            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-            --entrypoint python -v "$PWD/tests:/tests:ro" \
-            "$REF" /tests/runtime_smoke.py nsjail
+        run: bash scripts/check_runtime_image.sh "$REF" "$KIND" "$VERSION" "$GITHUB_SHA"
       - name: Push tested candidate and record manifest
         env:
           REF: ${{ steps.candidate.outputs.ref }}
@@ -160,11 +123,14 @@ jobs:
             awk -F@ -v repo="${REF%:*}" '$1 == repo {print $2}' > "/tmp/$KIND.digest"
           test "$(wc -l < "/tmp/$KIND.digest")" = 1
           grep -Ex 'sha256:[0-9a-f]{64}' "/tmp/$KIND.digest"
+          # The manifest must be visible remotely and match the smoke-tested local image.
+          python -m scripts.select_runtime_candidate --verify "$REF" "$(cat "/tmp/$KIND.digest")"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.kind }}-digest
           path: /tmp/${{ matrix.kind }}.digest
           if-no-files-found: error
+          overwrite: true
 
   verify-and-publish:
     needs: [package, images]
@@ -236,6 +202,8 @@ jobs:
             echo '::error::Make nitro-submission-proxy public in GitHub package settings, then rerun.'
             exit 1
           }
+          test "$(docker buildx imagetools inspect "$NOTEBOOK@$NOTEBOOK_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
+          test "$(docker buildx imagetools inspect "$PROXY@$PROXY_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -252,7 +220,21 @@ jobs:
           while IFS=$'\t' read -r ref digest; do
             test "$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')" = "$digest"
           done < /tmp/runtime-aliases.tsv
-          test "$(docker buildx imagetools inspect "$NOTEBOOK@$NOTEBOOK_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
-          test "$(docker buildx imagetools inspect "$PROXY@$PROXY_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
           docker pull --platform linux/amd64 "$NOTEBOOK@$NOTEBOOK_DIGEST"
           docker pull --platform linux/amd64 "$PROXY@$PROXY_DIGEST"
+
+  publish-pypi:
+    needs: [package, verify-and-publish]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: python-distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
