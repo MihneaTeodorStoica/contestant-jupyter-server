@@ -369,8 +369,9 @@ numpy==2.5.5 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     #   torchvision
     #   transformers
     #   xgboost
-nvidia-cublas==13.4.1.3 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:a5917cb642cfb07f4a0231ee16aec7e2e0357d8cb8b1b78a0c9c68dba3e6afc7
+nvidia-cublas==13.4.3.11 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:56682374ec2a1c386b20308a834ebb346c438db29db143e6e75b70b1b0009eea \
+    --hash=sha256:6dcd22a3f6e7feaef1a22bfa98faa101c85673b4986926064f1c220437ea038e
     # via
     #   cuda-toolkit
     #   nvidia-cudnn-cu13
@@ -389,8 +390,11 @@ nvidia-cuda-nvrtc==13.2.86 ; platform_machine == 'x86_64' and sys_platform == 'l
 nvidia-cuda-runtime==13.2.86 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:3498247680dfddce31bad102af7e3e26fc795342a3cac64722bb0fa95e7f60f0
     # via cuda-toolkit
-nvidia-cudnn-cu13==9.26.0.51 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:9c976d539786698c71d6bcdbe2053b7485fae062ff7e1215d2f2ff67b1a2149a
+nvidia-cudnn-cu13==9.26.1.1 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:03baed4e8296f229e94b105b41e130f592d35a167895fbb6354ca3370805558c \
+    --hash=sha256:8c73be203ea71f9560b062bccfc0df7a5974b9ccf61ba941b926a3237cb76afc \
+    --hash=sha256:c709224270fbfb5c51248422b468dc258461a723a8d5a21f50111614b36b8c53 \
+    --hash=sha256:f1f2ec54a923ca02c9d8aee02a168da87067fae9ac0a408bb9ccf4936fe4a9f7
     # via torch
 nvidia-cufft==12.2.0.57 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:34da27fadf3979b0b042c43823f0530be8408b86df31ee0108e1ca0b621d4ef6
@@ -398,8 +402,10 @@ nvidia-cufft==12.2.0.57 ; platform_machine == 'x86_64' and sys_platform == 'linu
 nvidia-cufile==1.17.1.22 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:87feaf8c3ad20d3d03a01933181801ff6892bace5c8f0b1e4b48f319d3e62d36
     # via cuda-toolkit
-nvidia-cusolver==12.2.0.11 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:fab5778f6769947389a1a6abc07e635576825a08c0ffc68c3ae7f1392c794b42
+nvidia-cusolver==12.2.6.9 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:1dbb828e0fb27701c084a8fb80f770c562cb9a6d29b6f001320e6f542c6d024f \
+    --hash=sha256:658ce9e6ed8a321033419fe6e55faf0f245a15aa23669eda03d7f2dcce436d73 \
+    --hash=sha256:e32cb40c8a4d3df475b556caaf6af5808ef064df7e291a049528a0d28017b674
     # via cuda-toolkit
 nvidia-cusparse==12.7.10.12 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:25907c75e4db1581685f06f61cc6cdecc04611765516a52373e0a18ebd69fa00
