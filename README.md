@@ -20,12 +20,13 @@ importable `nitro_contestant_runtime` module.
 The matching Linux/AMD64 fallback containers are:
 
 ```text
-ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.3.0
-ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.3.0
+ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.4.0
+ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.4.0
 ```
 
-`1.3` and `stable` are promoted only after both exact images pass the shared
-runtime, proxy, Jupyter base-path, and cross-image cloudpickle checks.
+The minor-series alias (e.g. `1.4`) and `stable` are promoted only after both exact images pass the shared
+runtime, proxy, Jupyter base-path, and cross-image cloudpickle checks. Older
+release reruns cannot roll aliases back. Exact version tags are immutable.
 
 ## Runtime contract
 
@@ -79,8 +80,9 @@ two hashed pip exports are tracked:
 uv lock
 uv export --locked --no-dev --no-emit-project --output-file requirements/base.txt
 uv export --locked --no-dev --no-emit-project --extra notebook --output-file requirements/notebook.txt
-docker build --target notebook -t nitro-contestant-notebook .
-docker build --target proxy -t nitro-submission-proxy .
+RUNTIME_VERSION=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+docker build --build-arg RUNTIME_VERSION="$RUNTIME_VERSION" --target notebook -t nitro-contestant-notebook .
+docker build --build-arg RUNTIME_VERSION="$RUNTIME_VERSION" --target proxy -t nitro-submission-proxy .
 ```
 
 Both targets share the hash-verified ML packages. The notebook adds its
@@ -118,3 +120,19 @@ The Docker Compose files build local targets rather than reference registry
 images. OS packages installed with apt, the nsjail Git tag, downloaded model
 assets, and tool versions specified as workflow inputs are not covered by
 these Dependabot jobs and still require manual review.
+
+## Publishing a release
+
+Update the project version in `pyproject.toml`, refresh `uv.lock` and both
+hash-verified exports, and merge the release commit into main before tagging
+that commit as `vX.Y.Z`. The publish workflow accepts only matching stable
+semantic-version tags on commits reachable from main; select the tag, not a
+branch, for a manual image-publish retry. The version and OCI labels are
+derived from the project metadata. Unversioned local Docker builds default to
+the OCI version label `unknown`; pass `RUNTIME_VERSION` as shown above to
+label them explicitly.
+
+The historical `v1.4.0` tag was created outside main. Its already-published
+exact images and Git tag are intentionally not rewritten; main now carries
+the same package version and the release guard prevents this from recurring.
+The next new package release should use a new version.
