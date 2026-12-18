@@ -504,8 +504,9 @@ jupyter-events==0.12.1 ; platform_machine == 'x86_64' and sys_platform == 'linux
     --hash=sha256:c366585253f537a627da52fa7ca7410c5b5301fe893f511e7b077c2d93ec8bcf \
     --hash=sha256:faff25f77218335752f35f23c5fe6e4a392a7bd99a5939ccb9b8fbf594636cf3
     # via jupyter-server
-jupyter-kernel-client==0.9.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:77acb8f2f738d97625d6bd01ee8cf21c4d59790b7ba464108712db3870416f20
+jupyter-kernel-client==1.2.1 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:1dc7f89ff0d0f1e46811ce72c80f6e09f04ef3ba50b76daeb377afbe398a8a3b \
+    --hash=sha256:94f245018c40382e22bb0c4869150dac7e7c95754855d5c5bcdf06a02a92f0de
     # via
     #   google-colab-cli
     #   jupyterlab-colab
