@@ -20,8 +20,8 @@ importable `nitro_contestant_runtime` module.
 The matching Linux/AMD64 fallback containers are:
 
 ```text
-ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.3.0
-ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.3.0
+ghcr.io/mihneateodorstoica/nitro-contestant-notebook:1.4.0
+ghcr.io/mihneateodorstoica/nitro-submission-proxy:1.4.0
 ```
 
 `1.3` and `stable` are promoted only after both exact images pass the shared

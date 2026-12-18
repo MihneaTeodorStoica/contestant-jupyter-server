@@ -101,7 +101,7 @@ def check_imports(notebook: bool = False) -> None:
     for module in BASE_IMPORTS:
         importlib.import_module(module)
 
-    assert importlib.metadata.version("nitro-contestant-runtime") == "1.3.0"
+    assert importlib.metadata.version("nitro-contestant-runtime") == "1.4.0"
     assert importlib.util.find_spec("nitro_contestant_runtime") is None
 
     if notebook:

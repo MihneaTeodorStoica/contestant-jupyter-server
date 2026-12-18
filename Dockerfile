@@ -35,7 +35,7 @@ COPY --link --from=ml /payload/ /
 ENV PYTHONDONTWRITEBYTECODE=1
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/contestant-jupyter-server" \
-      org.opencontainers.image.version="1.3.0" \
+      org.opencontainers.image.version="1.4.0" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
@@ -93,7 +93,7 @@ RUN pip install --no-cache-dir --no-compile --no-deps --no-build-isolation \
 
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.source="https://github.com/MihneaTeodorStoica/contestant-jupyter-server" \
-      org.opencontainers.image.version="1.3.0" \
+      org.opencontainers.image.version="1.4.0" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
