@@ -59,6 +59,13 @@ class PythonABITests(unittest.TestCase):
         for tag in tags:
             self.assertRegex(tag, rf"^python-{re.escape(version)}(?:[.-]|$)")
         self.assertIn(f"/usr/local/lib/python{version}/site-packages", dockerfile)
+        bases = re.findall(r"^FROM (quay\.io/jupyter/base-notebook:[^\s]+) AS (?:extension|notebook)$", dockerfile, re.M)
+        self.assertEqual(len(bases), 2)
+        self.assertEqual(bases[0], bases[1], "Extension and notebook must use the same pinned base")
+
+    def test_node_build_image_stays_on_22(self):
+        dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text()
+        self.assertRegex(dockerfile, r"(?m)^FROM node:22(?:[.-][^\s]*)(?:@sha256:[0-9a-f]{64})? AS node$")
 
 
 if __name__ == "__main__":
