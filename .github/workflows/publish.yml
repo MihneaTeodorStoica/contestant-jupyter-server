@@ -160,7 +160,7 @@ jobs:
             awk -F@ -v repo="${REF%:*}" '$1 == repo {print $2}' > "/tmp/$KIND.digest"
           test "$(wc -l < "/tmp/$KIND.digest")" = 1
           grep -Ex 'sha256:[0-9a-f]{64}' "/tmp/$KIND.digest"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.kind }}-digest
           path: /tmp/${{ matrix.kind }}.digest
