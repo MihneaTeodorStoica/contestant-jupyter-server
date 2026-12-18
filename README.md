@@ -85,3 +85,36 @@ docker build --target proxy -t nitro-submission-proxy .
 
 Both targets share the hash-verified ML packages. The notebook adds its
 Jupyter dependencies. Both install the local metadata package with `--no-deps`.
+
+## Dependency updates
+
+Dependabot checks the root uv project (including locked transitive Python
+dependencies), the submission extension's npm manifest and lock, the root
+Dockerfile, and GitHub Actions weekly. Minor and patch version updates are
+grouped by ecosystem; major updates are proposed separately.
+
+For Python PRs, Dependabot updates `pyproject.toml` and/or `uv.lock`.
+Do not edit the generated pip exports by hand or run a second dependency
+updater against them. From the PR branch, use the same uv version as CI
+(currently 0.11.15) and regenerate both exports without re-resolving:
+
+```bash
+uv lock --check
+uv export --locked --no-dev --no-emit-project --output-file requirements/base.txt
+uv export --locked --no-dev --no-emit-project --extra notebook --output-file requirements/notebook.txt
+git add requirements/base.txt requirements/notebook.txt
+git commit -m "Refresh locked requirements exports"
+```
+
+Push the export refresh to the PR branch (or include it in a maintainer-owned
+replacement PR). CI and the publish workflow reject stale exports. Both
+images still install with `--require-hashes`; npm builds still use `npm ci`.
+Do not merge a Python update until both exports match the lock. Review
+Python base-image changes against the CPython 3.12 ABI and test both runtime
+images together before release, particularly for coupled ML packages such as
+PyTorch, torchvision and torchaudio.
+
+The Docker Compose files build local targets rather than reference registry
+images. OS packages installed with apt, the nsjail Git tag, downloaded model
+assets, and tool versions specified as workflow inputs are not covered by
+these Dependabot jobs and still require manual review.
