@@ -687,10 +687,9 @@ sqlalchemy==2.1.10 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     # via
     #   alembic
     #   optuna
-srsly==2.5.6 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:8f5537aae73b22399b00eab00c03e62a4001343fae94bef2753f30e50ba48b43 \
-    --hash=sha256:8f7cbc9b24bf39ca17ee5cd50d9ebfe9adaa5f00b11457358c551730fe165160 \
-    --hash=sha256:be1e22345c1190fc825f1bc2ab5f47e57c718ffd6f9492cf498aa7d7544bf399
+srsly==3.0.1 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:3f8f38da61fbec84cf2132d6ea90c8a358d00eaac9011244bceccd02abc69392 \
+    --hash=sha256:fd56c1876df09eebd0456175a72d7dd9a40f7fad545f777bcb2c40df8c4b0de9
     # via
     #   spacy
     #   thinc
