@@ -63,7 +63,7 @@ ENV PROXY_CACHE_ROOT=/var/cache/proxy
 EXPOSE 9000
 CMD ["python", "proxy_server.py"]
 
-FROM node:22-bookworm-slim AS node
+FROM node:25-bookworm-slim AS node
 FROM quay.io/jupyter/base-notebook:python-3.12@sha256:8370819f642e83d0ca9c7f26c6e60580a920a69af80607888723b1784f6b1232 AS extension
 USER root
 COPY --from=node /usr/local/ /usr/local/
