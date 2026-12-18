@@ -10,46 +10,9 @@ import pickle
 import sys
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 
-
-BASE_DISTRIBUTIONS = {
-    "cloudpickle": "3.1.3",
-    "numpy": "2.5.5",
-    "pandas": "3.1.2",
-    "scipy": "1.18.1",
-    "scikit-learn": "1.10.0",
-    "catboost": "1.2.10",
-    "xgboost": "3.4.1",
-    "lightgbm": "4.7.0",
-    "imbalanced-learn": "0.14.2",
-    "optuna": "5.1.0",
-    "statsmodels": "0.15.0",
-    "polars": "2.2.0",
-    "pyarrow": "26.0.1",
-    "torchaudio": "2.11.1",
-    "accelerate": "1.16.0",
-    "librosa": "1.0.1",
-    "scikit-image": "0.26.0",
-    "numba": "0.68.1",
-    "matplotlib": "3.11.2",
-    "seaborn": "0.13.2",
-    "torch": "2.15.0",
-    "torchvision": "0.29.2",
-    "torchmetrics": "1.9.0",
-    "transformers": "5.27.1",
-    "timm": "1.0.32",
-    "stable-baselines3": "2.9.2",
-    "gymnasium": "1.4.0",
-    "spacy": "3.8.21",
-    "gensim": "4.4.0",
-    "nltk": "3.10.4",
-    "opencv-python-headless": "5.1.0.95",
-    "Pillow": "13.0.0",
-    "gdown": "6.5.2",
-    "Unidecode": "1.4.0",
-    "tornado": "6.6.2",
-}
 
 BASE_IMPORTS = (
     "cloudpickle",
@@ -96,28 +59,33 @@ def check_versions(expected: dict[str, str]) -> None:
         assert actual == version, f"{distribution}: expected {version}, found {actual}"
 
 
+def pinned_versions(requirements: list[str]) -> dict[str, str]:
+    expected = {}
+    for requirement in requirements:
+        name, separator, version = requirement.partition("==")
+        assert separator and name and version and not any(
+            char in version for char in "*,;<>!=~ "
+        ), f"Expected an exact runtime pin: {requirement}"
+        expected[name] = version
+    return expected
+
+
 def check_imports(notebook: bool = False) -> None:
-    check_versions(BASE_DISTRIBUTIONS)
+    # Read the expected versions from the checked-out manifest, mounted
+    # alongside /tests in the release containers rather than trusting the
+    # installed package's own metadata as the source of truth.
+    project = tomllib.loads(
+        (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+    )["project"]
+    check_versions(pinned_versions(project["dependencies"]))
     for module in BASE_IMPORTS:
         importlib.import_module(module)
 
-    assert importlib.metadata.version("nitro-contestant-runtime") == "1.3.0"
+    assert importlib.metadata.version(project["name"]) == project["version"]
     assert importlib.util.find_spec("nitro_contestant_runtime") is None
 
     if notebook:
-        check_versions(
-            {
-                "httpx": "0.29.0",
-                "ipykernel": "7.4.0",
-                "ipywidgets": "8.1.9",
-                "jedi-language-server": "0.47.0",
-                "jupyterlab": "4.7.0",
-                "jupyterlab-colab": "0.2.0",
-                "jupyterlab-lsp": "5.3.0",
-                "notebook": "7.7.0",
-                "nitro-ai-judge-cli": "3.2.1",
-            }
-        )
+        check_versions(pinned_versions(project["optional-dependencies"]["notebook"]))
         for module in (
             "httpx",
             "ipykernel",
