@@ -2,27 +2,41 @@ name: Publish runtime
 
 on:
   push:
-    tags: [v1.3.0]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: read
 
-env:
-  VERSION: 1.3.0
+concurrency:
+  group: runtime-publish
+  cancel-in-progress: false
 
 jobs:
   package:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
     environment: ${{ github.event_name == 'push' && 'pypi' || 'build' }}
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Validate release tag and source version
+        id: release
+        shell: bash
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$GITHUB_REF" = "refs/tags/v$version"
+          git merge-base --is-ancestor HEAD origin/main
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.11.15"
@@ -40,6 +54,8 @@ jobs:
   images:
     needs: package
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.package.outputs.version }}
     permissions:
       contents: read
       packages: write
@@ -87,7 +103,9 @@ jobs:
           provenance: false
           sbom: false
           tags: ${{ steps.candidate.outputs.ref }}
-          build-args: VCS_REF=${{ github.sha }}
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            RUNTIME_VERSION=${{ env.VERSION }}
       - name: Verify OCI identity
         env:
           REF: ${{ steps.candidate.outputs.ref }}
@@ -149,12 +167,13 @@ jobs:
           if-no-files-found: error
 
   verify-and-publish:
-    needs: images
+    needs: [package, images]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     env:
+      VERSION: ${{ needs.package.outputs.version }}
       NOTEBOOK: ghcr.io/mihneateodorstoica/nitro-contestant-notebook
       PROXY: ghcr.io/mihneateodorstoica/nitro-submission-proxy
     steps:
@@ -224,29 +243,15 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish exact tag, then tested aliases
         run: |
-          if docker buildx imagetools inspect "$NOTEBOOK:$VERSION" >/dev/null 2>&1; then
-            test "$(docker buildx imagetools inspect "$NOTEBOOK:$VERSION" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
-          else
-            docker buildx imagetools create --prefer-index=false --tag "$NOTEBOOK:$VERSION" "$NOTEBOOK@$NOTEBOOK_DIGEST"
-          fi
-          if docker buildx imagetools inspect "$PROXY:$VERSION" >/dev/null 2>&1; then
-            test "$(docker buildx imagetools inspect "$PROXY:$VERSION" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
-          else
-            docker buildx imagetools create --prefer-index=false --tag "$PROXY:$VERSION" "$PROXY@$PROXY_DIGEST"
-          fi
-          for tag in 1.3 stable; do
-            docker buildx imagetools create --prefer-index=false --tag "$NOTEBOOK:$tag" "$NOTEBOOK@$NOTEBOOK_DIGEST"
-            docker buildx imagetools create --prefer-index=false --tag "$PROXY:$tag" "$PROXY@$PROXY_DIGEST"
-          done
+          python scripts/promote_runtime_aliases.py "$VERSION" \
+            "$NOTEBOOK" "$NOTEBOOK_DIGEST" "$PROXY" "$PROXY_DIGEST" \
+            > /tmp/runtime-aliases.tsv
       - name: Verify anonymous AMD64 pulls and aliases
         run: |
           docker logout ghcr.io
-          test "$(docker buildx imagetools inspect "$NOTEBOOK:$VERSION" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
-          test "$(docker buildx imagetools inspect "$NOTEBOOK:1.3" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
-          test "$(docker buildx imagetools inspect "$NOTEBOOK:stable" --format '{{.Manifest.Digest}}')" = "$NOTEBOOK_DIGEST"
-          test "$(docker buildx imagetools inspect "$PROXY:$VERSION" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
-          test "$(docker buildx imagetools inspect "$PROXY:1.3" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
-          test "$(docker buildx imagetools inspect "$PROXY:stable" --format '{{.Manifest.Digest}}')" = "$PROXY_DIGEST"
+          while IFS=$'\t' read -r ref digest; do
+            test "$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')" = "$digest"
+          done < /tmp/runtime-aliases.tsv
           test "$(docker buildx imagetools inspect "$NOTEBOOK@$NOTEBOOK_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
           test "$(docker buildx imagetools inspect "$PROXY@$PROXY_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
           docker pull --platform linux/amd64 "$NOTEBOOK@$NOTEBOOK_DIGEST"
