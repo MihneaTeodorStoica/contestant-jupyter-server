@@ -829,8 +829,10 @@ nvidia-cusparse==12.7.10.12 ; platform_machine == 'x86_64' and sys_platform == '
     # via
     #   cuda-toolkit
     #   nvidia-cusolver
-nvidia-cusparselt-cu13==0.8.1 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:786ce87568c303fadb5afcc7102d454cd3040d75f6f8626f5db460d1871f4dd0
+nvidia-cusparselt-cu13==0.8.1.post1 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:0dd8522d704f8181f5fa60b14e350495096bc53990749b7685e82262ac53b48c \
+    --hash=sha256:5b226f9048b1c3c0c91f11fb7733721b611ff5c4d77b7ee6c578ec12a238cfd9 \
+    --hash=sha256:a09083b10c1290385107431c834d623580ff53df7dd5acd9b25f724e67fba8bf
     # via torch
 nvidia-nccl-cu13==2.30.7 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50
