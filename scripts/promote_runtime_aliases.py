@@ -24,7 +24,9 @@ def digest_of(ref):
     )
     if result.returncode:
         # Never treat auth, transport, or arbitrary inspect failures as missing.
-        if re.search(r"manifest unknown|not found", result.stderr, re.I):
+        if re.search(r"manifest unknown", result.stderr, re.I) or re.search(
+            re.escape(ref) + r": not found\s*$", result.stderr, re.I
+        ):
             return None
         raise RuntimeError(f"Cannot inspect {ref}: {result.stderr.strip()}")
     digest = result.stdout.strip()
