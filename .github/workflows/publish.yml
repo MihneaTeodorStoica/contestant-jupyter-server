@@ -56,7 +56,7 @@ jobs:
       - name: Free runner space for CUDA wheels
         run: sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -167,7 +167,7 @@ jobs:
           path: /tmp/digests
           merge-multiple: true
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -217,7 +217,7 @@ jobs:
             echo '::error::Make nitro-submission-proxy public in GitHub package settings, then rerun.'
             exit 1
           }
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
