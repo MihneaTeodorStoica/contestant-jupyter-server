@@ -9,7 +9,8 @@ services:
 
   jupyter-server:
     build:
-      context: ./jupyter-server
+      context: .
+      target: notebook
     container_name: jupyter-server
     ports:
       - "8888:8888"
@@ -25,7 +26,8 @@ services:
 
   submission-proxy:
     build:
-      context: ./submission-proxy
+      context: .
+      target: proxy
     container_name: submission-proxy
     ports:
       - "9000:9000"

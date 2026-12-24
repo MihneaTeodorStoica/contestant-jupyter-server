@@ -1,0 +1,69 @@
+version: 2
+updates:
+  # For normal version updates, uv's default is direct dependencies only.
+  # Keep the competition runtime stable: patch releases only; coordinated
+  # minor/major ML upgrades and transitive lock refreshes are manual.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      pytorch-patch:
+        patterns: ["torch", "torchvision", "torchaudio"]
+        update-types: ["patch"]
+      python-patch:
+        patterns: ["*"]
+        update-types: ["patch"]
+
+  - package-ecosystem: "npm"
+    directory: "/jupyter-server/submit-judge-extension"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      extension-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 1
+    # Dependabot normalizes registry prefixes: the actual bot name is
+    # jupyter/base-notebook, not quay.io/jupyter/base-notebook.
+    # Python 3.12 and Node 22 are deliberate runtime/build contracts.
+    # Keep patch/digest refreshes, never do interpreter migrations here.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "python"
+        versions: [">= 3.13", "< 3.12"]
+      - dependency-name: "jupyter/base-notebook"
+        versions: [">= 3.13", "< 3.12"]
+      - dependency-name: "node"
+        versions: [">= 23", "< 22"]
+    groups:
+      docker-patch:
+        patterns: ["*"]
+        update-types: ["patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

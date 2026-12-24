@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lock-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.15"
+          enable-cache: true
+      - run: python -m unittest discover -s tests -p test_release_tags.py
+      - run: python -m unittest discover -s tests -p test_sync_gitlab.py
+      - run: uv lock --check
+      - run: uv build
+      - run: uvx twine check dist/*
+      - name: Verify metadata-only wheel
+        run: |
+          python -m venv /tmp/runtime-wheel
+          /tmp/runtime-wheel/bin/pip install --no-deps dist/*.whl
+          /tmp/runtime-wheel/bin/python - <<'PY'
+          import importlib.metadata
+          import importlib.util
+          import tomllib
+
+          with open("pyproject.toml", "rb") as f:
+              project = tomllib.load(f)["project"]
+          assert importlib.metadata.version(project["name"]) == project["version"]
+          assert importlib.util.find_spec("nitro_contestant_runtime") is None
+          PY
+
+  release-image-preflight:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [notebook, proxy]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Read runtime version
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Free runner space for CUDA wheels
+        run: sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: ${{ matrix.kind }}
+          platforms: linux/amd64
+          load: true
+          provenance: false
+          sbom: false
+          tags: nitro-preflight:${{ matrix.kind }}
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            RUNTIME_VERSION=${{ env.VERSION }}
+      - name: Verify OCI identity and smoke-test image
+        env:
+          KIND: ${{ matrix.kind }}
+        run: bash scripts/check_runtime_image.sh "nitro-preflight:$KIND" "$KIND" "$VERSION" "$GITHUB_SHA"

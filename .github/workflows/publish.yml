@@ -1,0 +1,237 @@
+name: Publish runtime
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-publish
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Validate release tag and source version
+        id: release
+        shell: bash
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$GITHUB_REF" = "refs/tags/v$version"
+          git merge-base --is-ancestor HEAD origin/main
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.15"
+      - run: uv lock --check
+      - run: uv build
+      - run: uvx twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-distributions
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+
+  images:
+    needs: package
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.package.outputs.version }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: notebook
+            image: ghcr.io/mihneateodorstoica/nitro-contestant-notebook
+          - kind: proxy
+            image: ghcr.io/mihneateodorstoica/nitro-submission-proxy
+    steps:
+      - uses: actions/checkout@v5
+      - name: Free runner space for CUDA wheels
+        run: sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Select an idempotent candidate
+        id: candidate
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          exact="$IMAGE:$VERSION"
+          candidate="$IMAGE:candidate-$GITHUB_SHA"
+          # Distinguish missing tags from failed registry lookups; never rebuild
+          # a previously published candidate just because pulling it failed.
+          selection=$(python -m scripts.select_runtime_candidate "$exact" "$candidate")
+          read -r ref build <<< "$selection"
+          if test "$build" = true; then
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          else
+            docker pull "$ref"
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v7
+        if: steps.candidate.outputs.build == 'true'
+        with:
+          context: .
+          target: ${{ matrix.kind }}
+          platforms: linux/amd64
+          load: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.candidate.outputs.ref }}
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            RUNTIME_VERSION=${{ env.VERSION }}
+      - name: Verify OCI identity and smoke-test image
+        env:
+          REF: ${{ steps.candidate.outputs.ref }}
+          KIND: ${{ matrix.kind }}
+        run: bash scripts/check_runtime_image.sh "$REF" "$KIND" "$VERSION" "$GITHUB_SHA"
+      - name: Push tested candidate and record manifest
+        env:
+          REF: ${{ steps.candidate.outputs.ref }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          if test "${{ steps.candidate.outputs.build }}" = true; then
+            docker push "$REF"
+          fi
+          # A new GHCR tag can be invisible briefly after a successful push.
+          docker image inspect "$REF" --format '{{range .RepoDigests}}{{println .}}{{end}}' |
+            awk -F@ -v repo="${REF%:*}" '$1 == repo {print $2}' > "/tmp/$KIND.digest"
+          test "$(wc -l < "/tmp/$KIND.digest")" = 1
+          grep -Ex 'sha256:[0-9a-f]{64}' "/tmp/$KIND.digest"
+          # The manifest must be visible remotely and match the smoke-tested local image.
+          python -m scripts.select_runtime_candidate --verify "$REF" "$(cat "/tmp/$KIND.digest")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.kind }}-digest
+          path: /tmp/${{ matrix.kind }}.digest
+          if-no-files-found: error
+          overwrite: true
+
+  verify-and-publish:
+    needs: [package, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.package.outputs.version }}
+      NOTEBOOK: ghcr.io/mihneateodorstoica/nitro-contestant-notebook
+      PROXY: ghcr.io/mihneateodorstoica/nitro-submission-proxy
+    steps:
+      - uses: actions/checkout@v5
+      - name: Free runner space for both runtime images
+        run: sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '*-digest'
+          path: /tmp/digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull exact tested manifests
+        run: |
+          echo "NOTEBOOK_DIGEST=$(cat /tmp/digests/notebook.digest)" >> "$GITHUB_ENV"
+          echo "PROXY_DIGEST=$(cat /tmp/digests/proxy.digest)" >> "$GITHUB_ENV"
+      - run: docker pull "$NOTEBOOK@$NOTEBOOK_DIGEST" && docker pull "$PROXY@$PROXY_DIGEST"
+      - name: Cross-image cloudpickle round trip
+        run: |
+          exchange=$(mktemp -d)
+          chmod 777 "$exchange"
+          docker run --rm --entrypoint python -v "$PWD/tests:/tests:ro" -v "$exchange:/exchange" \
+            "$NOTEBOOK@$NOTEBOOK_DIGEST" /tests/runtime_smoke.py dump /exchange/runtime.pkl
+          docker run --rm --entrypoint python -v "$PWD/tests:/tests:ro" -v "$exchange:/exchange" \
+            "$PROXY@$PROXY_DIGEST" /tests/runtime_smoke.py load /exchange/runtime.pkl
+      - name: Proxy health and Jupyter base path
+        run: |
+          docker network create nitro-runtime-test
+          docker run -d --name submission-proxy --network nitro-runtime-test \
+            -e JUDGE_BASE_URL=http://judge.invalid/api \
+            -e ORGANIZATION_SLUG=test -e COMPETITION_SLUG=test \
+            -e JUPYTER_BASE_URL=http://jupyter-server:8888/contest/ \
+            "$PROXY@$PROXY_DIGEST"
+          docker run -d --name jupyter-server --network nitro-runtime-test \
+            --cap-add NET_ADMIN -p 18888:8888 \
+            -e PROXY_URL=http://submission-proxy:9000 \
+            -e PROXY_URL_CLIENT=http://localhost:9000 \
+            -e NITRO_SUBMISSION_PROXY_URL=http://submission-proxy:9000 \
+            "$NOTEBOOK@$NOTEBOOK_DIGEST" /contest/
+          for _ in $(seq 1 60); do
+            curl --fail --silent http://localhost:18888/contest/login >/dev/null && break
+            sleep 2
+          done
+          curl --fail http://localhost:18888/contest/login >/dev/null
+          docker exec submission-proxy python -c \
+            'from urllib.request import urlopen; assert urlopen("http://localhost:9000/health").status == 200'
+      - name: Verify public candidates before release tags
+        run: |
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$NOTEBOOK@$NOTEBOOK_DIGEST" >/dev/null || {
+            echo '::error::Make nitro-contestant-notebook public in GitHub package settings, then rerun.'
+            exit 1
+          }
+          docker buildx imagetools inspect "$PROXY@$PROXY_DIGEST" >/dev/null || {
+            echo '::error::Make nitro-submission-proxy public in GitHub package settings, then rerun.'
+            exit 1
+          }
+          test "$(docker buildx imagetools inspect "$NOTEBOOK@$NOTEBOOK_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
+          test "$(docker buildx imagetools inspect "$PROXY@$PROXY_DIGEST" --format '{{.Image.OS}}/{{.Image.Architecture}}')" = linux/amd64
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish exact tag, then tested aliases
+        run: |
+          python scripts/promote_runtime_aliases.py "$VERSION" \
+            "$NOTEBOOK" "$NOTEBOOK_DIGEST" "$PROXY" "$PROXY_DIGEST" \
+            > /tmp/runtime-aliases.tsv
+      - name: Verify anonymous AMD64 pulls and aliases
+        run: |
+          docker logout ghcr.io
+          while IFS=$'\t' read -r ref digest; do
+            test "$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')" = "$digest"
+          done < /tmp/runtime-aliases.tsv
+          docker pull --platform linux/amd64 "$NOTEBOOK@$NOTEBOOK_DIGEST"
+          docker pull --platform linux/amd64 "$PROXY@$PROXY_DIGEST"
+
+  publish-pypi:
+    needs: [package, verify-and-publish]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: python-distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true

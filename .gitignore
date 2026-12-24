@@ -1,5 +1,8 @@
 **/__pycache__/
 **/*.pyc
+*.egg-info/
+build/
+dist/
 **/data/*
 **/.vagrant/*
 .vagrant/*
@@ -49,3 +52,8 @@ Thumbs.db
 secrets/*
 
 **/requirements_contestant.txt
+
+jupyter-server/submit-judge-extension/node_modules/
+jupyter-server/submit-judge-extension/lib/
+jupyter-server/submit-judge-extension/submit_judge_extension/
+*.tsbuildinfo
