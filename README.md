@@ -71,7 +71,29 @@ Edit the organization, competition, judge, and Jupyter URLs in
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
 ```
 
-## Reproducing the lock and images
+A **slug** is the URL-friendly name the backend uses for the organization or
+competition — usually visible in the admin URL (e.g. `acme-corp` /
+`ml-challenge-2026`). If you're unsure, ask the competition organizer.
+
+The same file holds `SESSION_WHITELIST_BYPASS_KEY`. For local use, leave it
+empty. The proxy sends this key, and nothing else, when it downloads the task's
+`pre_judging_script`, `test_data` and `train_data` for prejudging. During a live
+competition the judge lets only this key read the hidden files. To prejudge
+against a live competition, set it to the competition's committee bot key. Ask
+whoever runs the backend.
+
+When prejudging passes, the proxy sends a proof with the submission, in the
+`x-nitro-pre-judging-proof` header: the SHA-256 of the task's
+`pre_judging_script`. The judge refuses a submission to a task with a
+pre-judging script that does not carry this proof. So a task with a
+pre-judging script takes submissions only through the proxy.
+
+After you change `.env`, restart the stack (see
+[Running the stack](#4-running-the-stack)).
+
+---
+
+## 4. Running the stack
 
 `pyproject.toml` is the only hand-edited dependency input. `uv.lock` is the
 tracked lock. Docker generates both hashed requirements exports from it at
