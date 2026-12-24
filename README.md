@@ -73,13 +73,12 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
 
 ## Reproducing the lock and images
 
-`pyproject.toml` is the only hand-edited dependency input. `uv.lock` and the
-two hashed pip exports are tracked:
+`pyproject.toml` is the only hand-edited dependency input. `uv.lock` is the
+tracked lock. Docker generates both hashed requirements exports from it at
+build time:
 
 ```bash
 uv lock
-uv export --locked --no-dev --no-emit-project --output-file requirements/base.txt
-uv export --locked --no-dev --no-emit-project --extra notebook --output-file requirements/notebook.txt
 RUNTIME_VERSION=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
 docker build --build-arg RUNTIME_VERSION="$RUNTIME_VERSION" --target notebook -t nitro-contestant-notebook .
 docker build --build-arg RUNTIME_VERSION="$RUNTIME_VERSION" --target proxy -t nitro-submission-proxy .
@@ -92,28 +91,13 @@ Jupyter dependencies. Both install the local metadata package with `--no-deps`.
 
 Dependabot checks the root uv project's direct dependencies, the submission extension's npm manifest and lock, the root Dockerfile, and GitHub Actions weekly. Routine Python updates are patch-only; the PyTorch family is grouped separately. npm and Actions allow minor and patch releases. Docker permits patch and digest refreshes within the current interpreter lines (Python 3.12 and Node 22). Major upgrades, Python minor upgrades and ordinary transitive lock refreshes require a deliberate maintainer PR. Security alerts still need review, including when a compatible patch is not available.
 
-For Python PRs, Dependabot updates `pyproject.toml` and/or `uv.lock`.
-Do not edit the generated pip exports by hand or run a second dependency
-updater against them. From the PR branch, use the same uv version as CI
-(currently 0.11.15) and regenerate both exports without re-resolving:
+For Python PRs, Dependabot updates `pyproject.toml` and/or `uv.lock`. CI checks the
+lock with `uv lock --check`. The Docker build exports both requirements sets from
+that lock without re-resolving and installs them with `--require-hashes`. The
+submission extension still uses `npm ci`.
 
-```bash
-uv lock --check
-uv export --locked --no-dev --no-emit-project --output-file requirements/base.txt
-uv export --locked --no-dev --no-emit-project --extra notebook --output-file requirements/notebook.txt
-git add requirements/base.txt requirements/notebook.txt
-git commit -m "Refresh locked requirements exports"
-```
-
-Push the export refresh to the PR branch (or include it in a maintainer-owned
-replacement PR). CI and the publish workflow reject stale exports. Both
-images still install with `--require-hashes`; npm builds still use `npm ci`.
-Do not merge a Python update until both exports match the lock. Review
-Python base-image changes against the CPython 3.12 ABI and test both runtime
-images together before release. Python major/minor Docker updates are excluded
-from Dependabot because both containers must migrate together; CI checks the
-base tags against the project ABI. Exercise extra care with coupled ML packages such as
-PyTorch, torchvision and torchaudio.
+Review CPython 3.12 Docker updates and test both images before release. Exercise
+extra care with coupled PyTorch, torchvision and torchaudio updates.
 
 The Docker Compose files build local targets rather than reference registry
 images. OS packages installed with apt, the nsjail Git tag, downloaded model
@@ -122,16 +106,15 @@ these Dependabot jobs and still require manual review.
 
 ## Publishing a release
 
-Update the project version in `pyproject.toml`, refresh `uv.lock` and both
-hash-verified exports, and merge the release commit into main before tagging
-that commit as `vX.Y.Z`. The publish workflow accepts only matching stable
-semantic-version tags on commits reachable from main; select the tag, not a
-branch, for a manual publish retry. PyPI publication runs only after both
-container images and their public tags have passed verification. A tag-based
-retry also retries PyPI safely, skipping files already published. The version and OCI labels are
-derived from the project metadata. Unversioned local Docker builds default to
-the OCI version label `unknown`; pass `RUNTIME_VERSION` as shown above to
-label them explicitly.
+Update the project version in `pyproject.toml`, refresh `uv.lock`, and merge the
+release commit into main before tagging that commit as `vX.Y.Z`. The publish
+workflow accepts only matching stable semantic-version tags on commits reachable
+from main; select the tag, not a branch, for a manual publish retry. PyPI
+publication runs only after both container images and their public tags have
+passed verification. A tag-based retry also retries PyPI safely, skipping files
+already published. The version and OCI labels are derived from the project
+metadata. Unversioned local Docker builds default to the OCI version label
+`unknown`; pass `RUNTIME_VERSION` as shown above to label them explicitly.
 
 The historical `v1.4.0` tag was created outside main. Its already-published
 exact images and Git tag are intentionally not rewritten; main now carries
