@@ -1,9 +1,17 @@
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS proxy-base
 
+# Both hashed exports are derived from uv.lock at build time.
+FROM proxy-base AS requirements
+COPY --from=ghcr.io/astral-sh/uv:0.11.15@sha256:e590846f4776907b254ac0f44b5b380347af5d90d668138ca7938d1b0c2f98d3 /uv /usr/local/bin/uv
+WORKDIR /src
+COPY pyproject.toml uv.lock ./
+RUN uv export --offline --locked --no-dev --no-emit-project -o /tmp/base.txt > /dev/null && \
+    uv export --offline --locked --no-dev --no-emit-project --extra notebook -o /tmp/notebook.txt > /dev/null
+
 # Both targets use the same CPython ABI. Normalize mtimes so independent
 # release jobs produce the same layer even when they install at different times.
 FROM proxy-base AS ml
-COPY requirements/base.txt /tmp/requirements.txt
+COPY --from=requirements /tmp/base.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --no-compile --timeout 600 --retries 10 --prefer-binary \
       --root=/payload --ignore-installed --require-hashes -r /tmp/requirements.txt && \
     find /payload -exec touch -h -d @0 {} +
@@ -81,7 +89,7 @@ ENV PYTHONPATH=/usr/local/lib/python3.12/site-packages \
     PYTHONDONTWRITEBYTECODE=1
 RUN ln -s /opt/conda/bin/python /usr/local/bin/python
 
-COPY requirements/notebook.txt /tmp/requirements.txt
+COPY --from=requirements /tmp/notebook.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --no-compile --timeout 600 --retries 10 --prefer-binary \
       --require-hashes --requirement /tmp/requirements.txt && \
     python -m pip check && \
